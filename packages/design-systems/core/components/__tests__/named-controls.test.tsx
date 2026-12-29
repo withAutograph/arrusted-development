@@ -84,3 +84,18 @@ it("serializes current values, omitting unchecked, disabled and unselected contr
     ["state", "closed"],
   ]);
 });
+
+it("submits each enabled, checked value under the same name", () => {
+  const group = (north: boolean) => (
+    <form>
+      <Checkbox name="sites" value="north" checked={north} onCheckedChange={noop} />
+      <Checkbox name="sites" value="south" checked onCheckedChange={noop} />
+      <Checkbox name="sites" value="west" checked disabled onCheckedChange={noop} />
+    </form>
+  );
+  const { container, rerender } = render(group(true));
+  const sites = () => new FormData(container.querySelector("form")!).getAll("sites");
+  expect(sites()).toEqual(["north", "south"]);
+  rerender(group(false));
+  expect(sites()).toEqual(["south"]);
+});

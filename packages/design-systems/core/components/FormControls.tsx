@@ -239,6 +239,7 @@ export function Select(props: SelectProps) {
 
 export type CheckboxProps = {
   name?: string;
+  value?: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   label?: ReactNode;
@@ -271,6 +272,7 @@ export function Checkbox(props: CheckboxProps) {
       <input
         type="checkbox"
         name={props.name}
+        value={props.value}
         id={id}
         checked={checked}
         disabled={disabled}

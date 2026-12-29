@@ -107,7 +107,8 @@ export type DataTableColumn<Row extends object = DataTableRow> = DataTableColumn
 export type DataTableProps<Row extends object = DataTableRow> = {
   columns: readonly DataTableColumn<Row>[];
   rows: readonly Row[];
-  /** Cell display overrides keyed by stable row ID and column ID. */
+  /** Overrides by row and column ID. Omit for normal rendering. Null, undefined
+   * and empty strings use the placeholder. Use an empty fragment for a blank. */
   cells?: Readonly<Record<string, Readonly<Record<string, ReactNode>>>>;
   rowClassName?: (row: Row) => string | undefined;
   /** Exclude a group heading or subtotal row from footer aggregates. */
@@ -256,6 +257,7 @@ function formatColumnNumber(
 }
 
 function DataTableCellContent<Row extends object>(props: {
+  suppliedCells?: Readonly<Record<string, ReactNode>>;
   value: DataTableCellValue | undefined;
   column: DataTableColumn<Row>;
   row: Row;
@@ -268,8 +270,10 @@ function DataTableCellContent<Row extends object>(props: {
   const nullLabel = explicitNullLabel ?? (column.format ? "Not set" : "-");
   const useDisabledNull = !explicitNullLabel && !column.format;
 
-  if (column.renderCell) {
-    const rendered = column.renderCell(value, row);
+  const supplied = props.suppliedCells;
+  const hasOverride = supplied && Object.hasOwn(supplied, column.id);
+  if (hasOverride || column.renderCell) {
+    const rendered = hasOverride ? supplied[column.id] : column.renderCell?.(value, row);
     if (rendered !== null && rendered !== undefined && rendered !== "") return <>{rendered}</>;
     return <NullValue label={nullLabel} disabled={useDisabledNull} />;
   }
@@ -815,18 +819,15 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
                             stickyCell(index),
                           )}
                         >
-                          {suppliedCells && Object.hasOwn(suppliedCells, column.id) ? (
-                            suppliedCells[column.id]
-                          ) : (
-                            <DataTableCellContent
-                              value={rowCellValue(row, column.id)}
-                              column={column}
-                              row={row}
-                              locale={locale}
-                              nullLabel={nullLabel}
-                              compact={compact}
-                            />
-                          )}
+                          <DataTableCellContent
+                            suppliedCells={suppliedCells}
+                            value={rowCellValue(row, column.id)}
+                            column={column}
+                            row={row}
+                            locale={locale}
+                            nullLabel={nullLabel}
+                            compact={compact}
+                          />
                         </Cell>
                       );
                     })}
