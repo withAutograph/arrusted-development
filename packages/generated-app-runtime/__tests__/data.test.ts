@@ -2891,3 +2891,40 @@ test("field history changes preserve the author through 101 unrelated updates an
     value: { value: "144" },
   });
 }, 30000);
+
+test("field history changes order a reverted edit and deletion before the next same-day edit", async () => {
+  const initial = await operations.asset.create(
+    { title: "Small run", cost: "125" },
+    options("mixed-initial"),
+  );
+  const [row] = await operations.asset.list({
+    asOf,
+    where: [{ field: "title", op: "eq", value: "Small run" }],
+  });
+  const id = row!.id;
+  const mixed = await operations.apply({
+    ...options("mixed-write"),
+    writes: [
+      operations.asset.writes.update(id, { cost: "135" }),
+      operations.asset.writes.delete(id),
+    ],
+  });
+  const read = async () =>
+    await operations.asset.fieldHistory({ id, field: "cost", asOf, limit: 1 });
+  expect((await read()).origin).toBeNull();
+  await operations.drafts.revert(mixed.id, { idempotencyKey: "unmixed", notes: "Restore" });
+  expect((await read()).origin?.change_set_id).toBe(initial.id);
+  const last = await operations.asset.update(id, { cost: "150" }, options("last-write"));
+  const h = await read();
+  expect(h.origin?.change_set_id).toBe(last.id);
+  expect(h.changes[0]?.change_set_id).toBe(last.id);
+});
+
+test("field history changes reject an empty date before querying", async () => {
+  const reader = withKernelResponses({});
+  const input = { id: randomUUID(), asOf: "" };
+  await expect(reader.asset.history(input)).rejects.toThrow("expected calendar date");
+  await expect(reader.asset.fieldHistory({ ...input, field: "cost" })).rejects.toThrow(
+    "expected calendar date",
+  );
+});

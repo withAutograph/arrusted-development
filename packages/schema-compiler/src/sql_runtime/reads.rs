@@ -1532,6 +1532,8 @@ declare
   entries_json jsonb := '[]'::jsonb;
   changes_only boolean := coalesce(request->'changes_only' = 'true'::jsonb, false);
   incomplete boolean := false;
+  -- Each image stores its publication and undo order and an index into origins.
+  -- Unrelated edits share one copy of the change that established the value.
   image_orders bigint[] := '{}';
   undo_orders bigint[] := '{}';
   image_origins integer[] := '{}';
@@ -1720,14 +1722,17 @@ begin
       on event_revision.id = selected.schema_revision_id
      and event_revision.app_id = v.app_id
      and event_revision.customer_id = v.customer_id
-    order by selected.effective_start, selected.tombstones_record, selected.untombstones_record,
+    -- A single publication can update and delete together. Its deletion
+    -- must not promote the value ahead of a newer same-day publication.
+    order by selected.effective_start, case when $9 then selected.causal_order end,
+      selected.tombstones_record, selected.untombstones_record,
       selected.causal_order, v.tombstones_record, v.untombstones_record, v.id
     $query$,
     version_table,version_filter,values_expression,many_expression,availability_expression,
     version_table,version_filter
   );
   for history_row in execute query_sql using record_id, app_id, customer_id, requested_stages, requested_as_of,
-    case when changes_only then null::bigint else requested_limit end,model_json,schema_json loop
+    case when changes_only then null::bigint else requested_limit end,model_json,schema_json,changes_only loop
     if history_row.event_schema is null then
       raise exception 'schema_drift: change_set|change_set `%` pins missing schema revision `%`', history_row.change_set_id, history_row.event_schema_revision_id;
     end if;
