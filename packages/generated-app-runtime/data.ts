@@ -2471,7 +2471,10 @@ export function createDataClient<const D extends DataDefinition>(
       }
       return { values, clear };
     };
-    const toFormError = (error: unknown, input: { fields: readonly string[] }) => {
+    const toFormError = (
+      error: unknown,
+      input: { fields: readonly string[] },
+    ): FormError<string> | undefined => {
       if (!Array.isArray(input.fields) || input.fields.length === 0) return undefined;
       const accepted = new Set<string>();
       for (const name of input.fields) {
@@ -2483,17 +2486,27 @@ export function createDataClient<const D extends DataDefinition>(
         code: "invalid_input" | "conflict" | "constraint_violation",
         message: string,
         ids: readonly string[],
-      ) => {
+        constraintId?: string,
+      ): FormError<string> | undefined => {
         const fieldErrors: FormError<string>["fieldErrors"] = {};
-        let fieldErrorCount = 0;
+        const affectedFieldIds: string[] = [];
         for (const fieldId of ids) {
           const field = model.fields.find((candidate) => candidate.id === fieldId);
           if (field && accepted.has(field.name) && fieldErrors[field.name] === undefined) {
             fieldErrors[field.name] = { code, message };
-            fieldErrorCount += 1;
+            affectedFieldIds.push(fieldId);
           }
         }
-        return fieldErrorCount > 0 ? { ok: false as const, code, message, fieldErrors } : undefined;
+        if (affectedFieldIds.length === 0) return undefined;
+        return {
+          ok: false,
+          code,
+          message,
+          fieldErrors,
+          ...(constraintId === undefined
+            ? {}
+            : { constraintViolation: { constraintId, fieldIds: affectedFieldIds } }),
+        };
       };
       if (error instanceof FormValidationError)
         return error.modelId === model.id
@@ -2508,6 +2521,41 @@ export function createDataClient<const D extends DataDefinition>(
       }
       if (!(error instanceof KernelFailure)) return undefined;
       const envelope = error.envelope;
+      if (envelope?.code === "constraint_violation") {
+        const violation = error.constraintViolation;
+        if (!violation) return undefined;
+        const isRootModel = violation.modelId === model.id;
+        const declared = (definition.constraints ?? []).filter(
+          (constraint) =>
+            constraint.id === violation.constraintId &&
+            constraint.model === violation.modelId &&
+            constraint.authority === "authoritative" &&
+            (isRootModel || constraint.expression?.type === "relation_paths_equal"),
+        );
+        const [matched] = declared;
+        if (declared.length !== 1 || !matched) return undefined;
+        const declaredIds = matched.referencedFieldIds;
+        const fieldIds = new Set(violation.fieldIds);
+        if (
+          !declaredIds ||
+          declaredIds.length === 0 ||
+          new Set(declaredIds).size !== declaredIds.length ||
+          declaredIds.length !== fieldIds.size ||
+          !declaredIds.every((fieldId) => fieldIds.has(fieldId))
+        )
+          return undefined;
+        const affectedFields = isRootModel
+          ? violation.fieldIds
+          : matched.watchedModelFields?.[model.id]?.toSorted();
+        if (!affectedFields) return undefined;
+        const message =
+          matched.expression?.type === "relation_paths_equal" &&
+          typeof matched.message === "string" &&
+          matched.message.trim().length > 0
+            ? matched.message.trim()
+            : "This value does not satisfy the required rules";
+        return formError("constraint_violation", message, affectedFields, matched.id);
+      }
       if (
         !envelope ||
         typeof envelope !== "object" ||
@@ -2568,43 +2616,7 @@ export function createDataClient<const D extends DataDefinition>(
         return undefined;
       const ids = fields.map((item) => item.message);
       const fieldIds = new Set(ids);
-      if (fieldIds.size !== ids.length) return undefined;
-      if (models[0]?.message !== model.id) {
-        if (envelope.code !== "constraint_violation") return undefined;
-        const constraintDetails = details.filter((item) => item.path === "constraint");
-        if (
-          constraintDetails.length !== 1 ||
-          constraintDetails[0]?.code !== envelope.code ||
-          !constraintDetails[0]?.message
-        )
-          return undefined;
-        const declared = (definition.constraints ?? []).filter(
-          (constraint) =>
-            constraint.id === constraintDetails[0]?.message &&
-            constraint.model === models[0]?.message &&
-            constraint.authority === "authoritative" &&
-            constraint.expression?.type === "relation_paths_equal",
-        );
-        if (declared.length !== 1) return undefined;
-        const matched = declared[0]!;
-        const declaredIds = matched.referencedFieldIds;
-        const watchedFields = matched.watchedModelFields?.[model.id];
-        if (
-          !declaredIds ||
-          declaredIds.length === 0 ||
-          new Set(declaredIds).size !== declaredIds.length ||
-          declaredIds.length !== ids.length ||
-          !declaredIds.every((fieldId) => fieldIds.has(fieldId)) ||
-          !watchedFields ||
-          watchedFields.length === 0
-        )
-          return undefined;
-        const message =
-          typeof matched.message === "string" && matched.message.trim().length > 0
-            ? matched.message.trim()
-            : "This value does not satisfy the required rules";
-        return formError("constraint_violation", message, watchedFields);
-      }
+      if (fieldIds.size !== ids.length || models[0]?.message !== model.id) return undefined;
       if (envelope.code === "immutable_field" && fields.length === 1) {
         const field = model.fields.find((candidate) => candidate.id === ids[0]);
         return field?.mutable === false
@@ -2627,38 +2639,7 @@ export function createDataClient<const D extends DataDefinition>(
           ? formError("conflict", "This combination of values is already in use", ids)
           : undefined;
       }
-      if (envelope.code !== "constraint_violation") return undefined;
-      const constraintDetails = details.filter((item) => item.path === "constraint");
-      if (
-        constraintDetails.length !== 1 ||
-        constraintDetails[0]?.code !== envelope.code ||
-        !constraintDetails[0]?.message
-      )
-        return undefined;
-      const declared = (definition.constraints ?? []).filter(
-        (constraint) =>
-          constraint.id === constraintDetails[0]?.message &&
-          constraint.model === model.id &&
-          constraint.authority === "authoritative",
-      );
-      if (declared.length !== 1) return undefined;
-      const matched = declared[0]!;
-      const declaredIds = matched.referencedFieldIds;
-      if (
-        !declaredIds ||
-        declaredIds.length === 0 ||
-        new Set(declaredIds).size !== declaredIds.length ||
-        declaredIds.length !== ids.length ||
-        !declaredIds.every((fieldId) => fieldIds.has(fieldId))
-      )
-        return undefined;
-      const message =
-        matched.expression?.type === "relation_paths_equal" &&
-        typeof matched.message === "string" &&
-        matched.message.trim().length > 0
-          ? matched.message.trim()
-          : "This value does not satisfy the required rules";
-      return formError("constraint_violation", message, declaredIds);
+      return undefined;
     };
     result[model.name] = {
       fieldActivation: async (input: { field: string; operation: "create" | "update" }) => {

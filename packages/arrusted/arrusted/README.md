@@ -724,7 +724,12 @@ const receipt = await operations.apply({
 
 ## Handling `KernelFailure` in Agent Tools
 
-`KernelFailure` (exported from `arrusted/server`) carries the canonical error `envelope` (`code`, `message`, `details`). Its `error.message` includes the first detail's path and message (`"<headline> (<path>): <detail>"`) so logs and simple catches identify the failing field immediately. Use `error.message` for trusted server/agent diagnostics only; return `error.envelope` or `toFormError` to browser-facing clients rather than forwarding raw `error.message`.
+`KernelFailure` from `arrusted/server` carries the canonical error `envelope`.
+For a canonical constraint failure, `error.constraintViolation` gives the
+declaring `modelId`, `constraintId`, and sorted `fieldIds`. Keep the raw
+`error.message` and `error.envelope` in trusted diagnostics. Browser-facing forms
+can use `toFormError`, which provides a `constraintViolation` with the declared
+`constraintId` and the affected `fieldIds` selected by the form.
 
 ```ts
 import { KernelFailure } from "arrusted/server";
@@ -732,12 +737,11 @@ import { KernelFailure } from "arrusted/server";
 try {
   return await agentOps.apply(input);
 } catch (error) {
-  if (error instanceof KernelFailure) {
+  if (error instanceof KernelFailure && error.constraintViolation) {
     return {
       ok: false,
-      code: error.envelope.code,
-      message: error.message,
-      details: error.envelope.details,
+      code: "constraint_violation",
+      constraintViolation: error.constraintViolation,
     };
   }
   throw error;

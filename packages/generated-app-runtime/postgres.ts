@@ -281,6 +281,7 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
 }
 
 export { KernelFailure };
+export type { KernelConstraintViolation } from "../kernel-client/postgres";
 
 export async function withPostgresDataContext<T>(
   input: PostgresDataContextInput,

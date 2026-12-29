@@ -24,6 +24,13 @@ export type KernelFailureEnvelope = {
     deleted?: boolean;
   }[];
 };
+
+export type KernelConstraintViolation = {
+  readonly modelId: string;
+  readonly constraintId: string;
+  readonly fieldIds: readonly string[];
+};
+
 function formatKernelFailureMessage(envelope: KernelFailureEnvelope): string {
   const headline = typeof envelope?.message === "string" ? envelope.message : "";
   if (!Array.isArray(envelope?.details) || envelope.details.length === 0) return headline;
@@ -39,6 +46,49 @@ function formatKernelFailureMessage(envelope: KernelFailureEnvelope): string {
 export class KernelFailure extends Error {
   constructor(public readonly envelope: KernelFailureEnvelope) {
     super(formatKernelFailureMessage(envelope));
+  }
+
+  /** Schema identifiers from the canonical detail paths, in lexical field ID order. */
+  get constraintViolation(): KernelConstraintViolation | undefined {
+    const envelope = this.envelope;
+    if (
+      !envelope ||
+      typeof envelope !== "object" ||
+      Array.isArray(envelope) ||
+      envelope.code !== "constraint_violation" ||
+      typeof envelope.message !== "string" ||
+      !Array.isArray(envelope.details)
+    )
+      return undefined;
+
+    let modelId: string | undefined;
+    let constraintId: string | undefined;
+    const fieldIds = new Set<string>();
+    for (const detail of envelope.details) {
+      if (
+        !detail ||
+        typeof detail !== "object" ||
+        typeof detail.path !== "string" ||
+        typeof detail.code !== "string" ||
+        typeof detail.message !== "string"
+      )
+        return undefined;
+      const { path, code, message: id } = detail;
+      if (path !== "model" && path !== "constraint" && path !== "field") continue;
+      if (code !== envelope.code || !id.trim()) return undefined;
+      if (path === "model") {
+        if (modelId !== undefined) return undefined;
+        modelId = id;
+      } else if (path === "constraint") {
+        if (constraintId !== undefined) return undefined;
+        constraintId = id;
+      } else {
+        if (fieldIds.has(id)) return undefined;
+        fieldIds.add(id);
+      }
+    }
+    if (modelId === undefined || constraintId === undefined) return undefined;
+    return { modelId, constraintId, fieldIds: [...fieldIds].sort() };
   }
 }
 export type QueryPort = {

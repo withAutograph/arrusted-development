@@ -89,7 +89,7 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat; viewe
     > | null,
     sessionOwner: "person",
     sessionMutationRevision: undefined as number | undefined,
-    replacementFailure: undefined as KernelFailure | undefined,
+    replacementFailure: undefined as (Error & Pick<KernelFailure, "envelope">) | undefined,
     listenersEnded: 0,
   };
   const session = async (options: CanvasDataOptions = {}): Promise<CanvasViewer> => {

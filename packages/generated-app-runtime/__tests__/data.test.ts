@@ -678,10 +678,17 @@ test("parsed form syntax does not replace PostgreSQL constraints", async () => {
   } catch (error) {
     failure = error;
   }
+  expect(failure).toBeInstanceOf(KernelFailure);
+  expect((failure as KernelFailure).constraintViolation).toEqual({
+    modelId: "asset",
+    constraintId: "asset_cost_nonnegative",
+    fieldIds: ["cost"],
+  });
   expect(operations.asset.toFormError(failure, { fields: ["title", "cost"] })).toEqual({
     ok: false,
     code: "constraint_violation",
     message: "This value does not satisfy the required rules",
+    constraintViolation: { constraintId: "asset_cost_nonnegative", fieldIds: ["cost"] },
     fieldErrors: {
       cost: {
         code: "constraint_violation",

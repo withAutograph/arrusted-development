@@ -85,3 +85,48 @@ test("KernelFailure.message includes the first detail path and reason without mu
   });
   expect(missingDetails.message).toBe("Database operation failed");
 });
+
+const constraintCode = "constraint_violation";
+const constraintDetails = [
+  { path: "model", code: constraintCode, message: "asset" },
+  { path: "constraint", code: constraintCode, message: "asset_date_order" },
+  { path: "field", code: constraintCode, message: "start_date" },
+  { path: "field", code: constraintCode, message: "end_date" },
+  { path: "record", code: constraintCode, message: "private record" },
+  { path: "interval", code: constraintCode, message: "private interval value" },
+] as const;
+
+test("KernelFailure exposes only constraint IDs in stable field order", () => {
+  for (const details of [constraintDetails, [...constraintDetails].reverse()]) {
+    const error = new KernelFailure({ code: constraintCode, message: "raw details", details });
+    expect(error.constraintViolation).toEqual({
+      modelId: "asset",
+      constraintId: "asset_date_order",
+      fieldIds: ["end_date", "start_date"],
+    });
+  }
+});
+
+test("KernelFailure leaves incomplete or ambiguous constraint identity undefined", () => {
+  const [model, constraint, field] = constraintDetails;
+  const cases = [
+    [],
+    [model, field],
+    [model, constraint, constraint, field],
+    [model, model, constraint, field],
+    [model, constraint, field, field],
+    [model, constraint, { ...field, message: " " }],
+    [model, constraint, { ...field, code: "different_code" }],
+  ];
+  for (const details of cases) {
+    const error = new KernelFailure({ code: constraintCode, message: "raw details", details });
+    expect(error.constraintViolation).toBeUndefined();
+  }
+  expect(
+    new KernelFailure({
+      code: "database_error",
+      message: "constraint_violation (constraint): asset_date_order",
+      details: constraintDetails,
+    }).constraintViolation,
+  ).toBeUndefined();
+});
