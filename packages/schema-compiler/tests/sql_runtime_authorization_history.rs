@@ -236,6 +236,16 @@ fn policy_enabled_history_requires_history_grant_and_current_membership_for_ever
             "a declared policy withholds notes: {attributed}"
         );
 
+        let changes_request = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"model_id":"work_item",
+            "record_id":"00000000-0000-0000-0000-000000000001","field_id":"summary","changes_only":true,"limit":1});
+        let changes = call(&mut client, "kernel_field_history", changes_request.clone())?;
+        assert_ok(&changes);
+        let origin = &changes["data"]["origin"];
+        assert_eq!(origin["source_ref"], "seed.csv");
+        assert_eq!(origin["actor_id"], Value::Null);
+        assert_eq!(origin["notes"], Value::Null);
+        assert_eq!(changes["data"]["changes"], json!([origin]));
+
         let draft_history = call(
             &mut client,
             "kernel_field_history",
@@ -339,6 +349,9 @@ fn policy_enabled_history_requires_history_grant_and_current_membership_for_ever
         assert_eq!(mixed_history["ok"], false, "{mixed_history}");
         assert_eq!(mixed_history["error"]["code"], "authorization_denied");
         assert!(mixed_history.get("data").is_none(), "{mixed_history}");
+        let denied_changes = call(&mut client, "kernel_field_history", changes_request)?;
+        assert_eq!(denied_changes["error"]["code"], "authorization_denied");
+        assert!(denied_changes.get("data").is_none());
         let mixed_whole_history = call(
             &mut client,
             "kernel_field_history",

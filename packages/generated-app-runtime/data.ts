@@ -49,6 +49,19 @@ import type {
 } from "../contracts";
 export type { RecentActivityEntry, ReplacedDraftChangeSet };
 
+export type FieldChange = FieldHistoryEntry & {
+  previous_value: NonNullable<FieldHistoryEntry["value"]> | null;
+  applied_order: number;
+};
+export type FieldChangeHistory = {
+  /** The change behind the selected value, even when outside the result window. */
+  origin: FieldChange | null;
+  /** Newest effective date first, then latest publication first. */
+  changes: FieldChange[];
+  incomplete: boolean;
+};
+type HistoryInput = { id: string; asOf?: string; limit?: number };
+
 /** The generated manifest is a projection of the normalized compiler contract. */
 export type DataField = {
   id: string;
@@ -822,7 +835,9 @@ type ModelOperations<D extends DataDefinition, M extends DataModel> = {
    * from the oldest visible snapshot or across a withheld value.
    * `limit` counts record versions (default 50, maximum 100).
    */
-  history(input: { id: string; asOf?: string; limit?: number }): Promise<FieldHistoryEntry[]>;
+  history(input: HistoryInput): Promise<FieldHistoryEntry[]>;
+  /** Published changes to one stored field. Unrelated edits do not count toward the limit. */
+  fieldHistory(input: HistoryInput & { field: Writable<M>["name"] }): Promise<FieldChangeHistory>;
   writes: {
     /**
      * Build a create write intent. Allocates `recordId` eagerly so dependent writes in the same
@@ -2276,6 +2291,22 @@ export function createDataClient<const D extends DataDefinition>(
   result.drafts = drafts;
   result.agentRuns = agentRuns;
   for (const model of definition.models) {
+    const historyRequest = async (input: HistoryInput) => {
+      id(input.id);
+      if (input.asOf !== undefined) date(input.asOf);
+      if (
+        input.limit !== undefined &&
+        (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 100)
+      )
+        invalid("history limit must be an integer between 1 and 100");
+      await context.authorize(`${model.id}.history`);
+      return {
+        model_id: model.id,
+        record_id: input.id,
+        as_of: input.asOf,
+        limit: input.limit ?? 50,
+      };
+    };
     const prepare = (
       kind: "create" | "update" | "delete",
       input: Record<string, unknown>,
@@ -2775,24 +2806,26 @@ export function createDataClient<const D extends DataDefinition>(
           });
         },
       },
-      history: async (input: { id: string; asOf?: string; limit?: number }) => {
+      history: async (input: HistoryInput) => {
         keys(object(input), ["id", "asOf", "limit"]);
-        id(input.id);
-        if (input.asOf) date(input.asOf);
-        if (
-          input.limit !== undefined &&
-          (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 100)
-        )
-          invalid("history limit must be an integer between 1 and 100");
-        await context.authorize(`${model.id}.history`);
+        const request = await historyRequest(input);
         return context.transaction(async (db) =>
-          decodeHistory(
+          decodeHistory(await db.call("kernel_field_history", request)),
+        );
+      },
+      fieldHistory: async (input: HistoryInput & { field: string }) => {
+        keys(object(input), ["id", "asOf", "limit", "field"]);
+        const field = fieldsByNameByModel.get(model.id)?.get(input.field);
+        if (!field || !writable(field)) invalid("fieldHistory needs a stored field");
+        const request = await historyRequest(input);
+        return context.transaction(async (db) =>
+          decoder.decodeFieldChanges(
             await db.call("kernel_field_history", {
-              model_id: model.id,
-              record_id: input.id,
-              as_of: input.asOf,
-              limit: input.limit ?? 50,
+              ...request,
+              field_id: field.id,
+              changes_only: true,
             }),
+            field.id,
           ),
         );
       },

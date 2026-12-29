@@ -16,7 +16,13 @@ import type {
   VersionStage,
 } from "../contracts";
 import { isIso3166Alpha2Code, isIso4217TenderCurrencyCode } from "../engines/reference-data/index";
-import type { DataField, DataModel, DraftChangeSetDiff, DraftRecordDiff } from "./data";
+import type {
+  FieldChangeHistory,
+  DataField,
+  DataModel,
+  DraftChangeSetDiff,
+  DraftRecordDiff,
+} from "./data";
 
 /** A malformed successful transport response is never a browser form failure. */
 export class DataResponseError extends Error {
@@ -854,7 +860,40 @@ export function createResponseDecoder({
       return decodedHistory;
     });
   };
+  function decodeFieldChanges(value: unknown, fieldId: string): FieldChangeHistory {
+    const op = "kernel_field_history";
+    const data = responseObject(op, "response", value);
+    responseKeys(op, "response", data, ["changes", "origin", "incomplete"]);
+    if (!Array.isArray(data.changes)) responseFailure(op, "changes", "change array");
+    function change(raw: unknown, path: string) {
+      const { previous_value, applied_order, ...snapshot } = responseObject(op, path, raw);
+      const entry = decodeHistory([snapshot])[0]!;
+      if (
+        entry.field_id !== fieldId ||
+        entry.withheld ||
+        entry.value === undefined ||
+        entry.tombstones_record ||
+        entry.untombstones_record ||
+        (entry.stage !== "mainline" && entry.stage !== "reverted")
+      )
+        responseFailure(op, path, "published field change");
+      return {
+        ...entry,
+        previous_value:
+          previous_value === null
+            ? null
+            : responseFieldValue(op, path + ".previous_value", previous_value),
+        applied_order: responseSafeInteger(op, path + ".applied_order", applied_order),
+      };
+    }
+    return {
+      origin: data.origin === null ? null : change(data.origin, "origin"),
+      changes: data.changes.map((item, index) => change(item, `changes[${index}]`)),
+      incomplete: responseBoolean(op, "incomplete", data.incomplete),
+    };
+  }
   return {
+    decodeFieldChanges,
     decodeRecord,
     decodeAggregate,
     decodeActiveRevision,

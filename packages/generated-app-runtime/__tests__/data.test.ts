@@ -2813,3 +2813,81 @@ test("recentActivity finds one agent run behind 100 newer changes", async () => 
   expect(await reviewer.drafts.recentActivity({ ...filter, statuses: ["draft"] })).toEqual([]);
   await expect(reviewer.drafts.recentActivity({ sourceRef: " " })).rejects.toThrow("sourceRef");
 }, 30_000);
+
+test("field history changes preserve the author through 101 unrelated updates and a backfill", async () => {
+  const first = await operations.asset.create(
+    { title: "History bicycle", cost: "125" },
+    { ...options("bike-opening"), sourceRef: "receipt-1" },
+  );
+  const [bike] = await operations.asset.list({
+    asOf,
+    where: [{ field: "title", op: "eq", value: "History bicycle" }],
+  });
+  const id = bike!.id;
+  const other = createOperations(
+    runtime.dataContext({ actorId: "test", sourceKind: "human", authorize: async () => {} }),
+  );
+  const later = "2026-11-01";
+  for (let i = 0; i < 101; i++)
+    await other.asset.update(
+      id,
+      { title: "Updated bicycle " + i },
+      { effectiveStart: later, idempotencyKey: "bike-title-" + i },
+    );
+  const read = (date: string, limit = 1) =>
+    other.asset.fieldHistory({ id, field: "cost", asOf: date, limit });
+  const original = await read(later);
+  expect(original.incomplete).toBe(false);
+  expect(original.changes).toEqual([original.origin]);
+  expect(original.origin).toMatchObject({
+    change_set_id: first.id,
+    actor_id: "test-reviewer",
+    source_ref: "receipt-1",
+    value: { value: "125" },
+    previous_value: null,
+  });
+  const retro = await other.asset.update(
+    id,
+    { cost: "135" },
+    { effectiveStart: "2026-10-01", idempotencyKey: "bike-retro" },
+  );
+  const october = await read("2026-10-10");
+  expect(october.origin).toMatchObject({
+    change_set_id: retro.id,
+    previous_value: { value: "125" },
+    value: { value: "135" },
+    actor_id: "test",
+  });
+  expect(october.origin!.applied_order).toBeGreaterThan(original.origin!.applied_order);
+  expect(october.incomplete).toBe(true);
+  const november = await read(later, 5);
+  expect(november.changes.map((c) => c.change_set_id)).toEqual([retro.id, first.id]);
+  expect(november.origin?.change_set_id).toBe(first.id);
+  expect((await read(asOf)).incomplete).toBe(false);
+  const clear = await other.asset.update(
+    id,
+    { cost: null },
+    { effectiveStart: later, idempotencyKey: "bike-clear" },
+  );
+  expect((await read(later)).origin).toMatchObject({
+    change_set_id: clear.id,
+    previous_value: { value: "125" },
+    value: null,
+  });
+  await operations.drafts.revert(clear.id, {
+    idempotencyKey: "bike-undo",
+    notes: "Correct the price",
+  });
+  const reversed = await read(later);
+  expect(reversed.changes[0]).toMatchObject({ change_set_id: clear.id, stage: "reverted" });
+  expect(reversed.origin?.change_set_id).toBe(first.id);
+  await other.asset.update(
+    id,
+    { cost: "144" },
+    { effectiveStart: later, idempotencyKey: "bike-new-price" },
+  );
+  expect((await read(later)).origin).toMatchObject({
+    previous_value: { value: "125" },
+    value: { value: "144" },
+  });
+}, 30000);
