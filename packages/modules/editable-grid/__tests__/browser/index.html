@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hosted grid editor test</title>
+    <style>
+      :root {
+        --color-bg-surface: white;
+        --color-border-subtle: #e5e7eb;
+        --color-border-strong: #d1d5db;
+        --color-text-secondary: #52525b;
+        --color-action-primary: #2c4a6e;
+        --radius-control: 6px;
+        --space-1: 4px;
+        --space-1-5: 6px;
+      }
+      .h-full {
+        height: 100%;
+      }
+      .w-full {
+        width: 100%;
+      }
+      .ag-cell-revert svg {
+        width: 12px;
+        height: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./host-toolbar.tsx"></script>
+  </body>
+</html>

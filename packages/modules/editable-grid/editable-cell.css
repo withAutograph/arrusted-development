@@ -1,0 +1,10 @@
+/* Preserve the rings AG Grid and the validation layer draw for active cells. */
+.ag-cell.ag-cell-editable-affordance:not(
+    .ag-cell-focus,
+    .ag-cell-range-selected,
+    .ag-cell-invalid,
+    .ag-cell-inline-editing
+  ) {
+  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+  border-radius: var(--radius-control);
+}

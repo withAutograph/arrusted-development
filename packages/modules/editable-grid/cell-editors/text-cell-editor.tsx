@@ -9,6 +9,7 @@ import { TextCellEditor as TextCellEditorLeaf } from "@autograph/components";
 import type { EditorContext, FieldTypeMeta } from "@autograph/components";
 import type { VisibleRecord } from "@contracts";
 
+import { useTrackedDraft, type TrackedDraftParams } from "./active-draft";
 import { fieldTypeMetaFromParams, rowKeyFromParams } from "./shared";
 
 export type TextCellEditorAdapterParams = {
@@ -17,7 +18,9 @@ export type TextCellEditorAdapterParams = {
 };
 
 export function TextCellEditorAdapter(
-  props: CustomCellEditorProps<VisibleRecord, string> & TextCellEditorAdapterParams,
+  props: CustomCellEditorProps<VisibleRecord, string> &
+    TextCellEditorAdapterParams &
+    TrackedDraftParams,
 ): ReactElement {
   const startingValue = useRef(props.value).current;
   const draftChanged = useRef(false);
@@ -25,16 +28,18 @@ export function TextCellEditorAdapter(
   const revalidate = () => {
     if (props.data) props.revalidateCell?.(props.data, fieldId);
   };
+  const originalText = startingValue == null ? "" : String(startingValue);
+  const multiline = isMultilineText(originalText);
   // The grid can finish an edit before the input's blur handler runs.
+  const tracked = useTrackedDraft(props, originalText, "text", (value) => value);
   useGridCellEditor({
     isCancelAfterEnd: () => {
+      if (tracked.invalid()) return true;
       if (draftChanged.current) return false;
       revalidate();
       return true;
     },
   });
-  const originalText = startingValue == null ? "" : String(startingValue);
-  const multiline = isMultilineText(originalText);
   // The textarea uses LF internally. Keep the original value if the draft
   // returns to the initial text, including stored CRLF and unset values.
   const initialValue = multiline ? originalText.replace(/\r\n?/gu, "\n") : originalText;
@@ -48,9 +53,12 @@ export function TextCellEditorAdapter(
     <TextCellEditorLeaf.Component
       initialValue={initialValue}
       context={context}
+      commitOnBlur={!props.draftTracker}
+      draftError={tracked.error}
       onDraftChange={(next) => {
         if (next !== null && next !== initialValue) draftChanged.current = true;
-        props.onValueChange(next === null || next === initialValue ? startingValue : next);
+        if (props.draftTracker) tracked.change(next === initialValue ? originalText : (next ?? ""));
+        else props.onValueChange(next === null || next === initialValue ? startingValue : next);
       }}
       onCommit={(next) => {
         const unchanged = next === initialValue;

@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 import type { FieldValue } from "@contracts";
 
 import { TextArea, TextField } from "../../FormControls";
@@ -11,9 +11,10 @@ function TextCellEditorComponent(props: EditorProps<TextCellEditorValue>) {
   const multiline = /[\r\n]/u.test(initialValue);
   const [value, setValue] = useState(initialValue);
   const finishedRef = useRef(false);
+  const errorId = useId();
 
   function commit() {
-    if (finishedRef.current) {
+    if (finishedRef.current || props.draftError) {
       return;
     }
     finishedRef.current = true;
@@ -49,9 +50,11 @@ function TextCellEditorComponent(props: EditorProps<TextCellEditorValue>) {
 
   const controlProps = {
     "aria-label": props.context.fieldType.label ?? props.context.fieldId,
+    "aria-invalid": props.draftError ? true : undefined,
+    "aria-describedby": props.draftError ? errorId : undefined,
     autoFocus: true,
     value,
-    onBlur: commit,
+    onBlur: props.commitOnBlur === false ? undefined : commit,
     onKeyDown: handleKeyDown,
     onValueChange: (next: string) => {
       setValue(next);
@@ -59,7 +62,20 @@ function TextCellEditorComponent(props: EditorProps<TextCellEditorValue>) {
     },
   };
 
-  return multiline ? <TextArea {...controlProps} /> : <TextField {...controlProps} size="sm" />;
+  return (
+    <>
+      {multiline ? <TextArea {...controlProps} /> : <TextField {...controlProps} size="sm" />}
+      {props.draftError ? (
+        <span
+          id={errorId}
+          role="alert"
+          className="text-[length:var(--text-caption)] text-[var(--color-status-danger)]"
+        >
+          {props.draftError}
+        </span>
+      ) : null}
+    </>
+  );
 }
 
 export const TextCellEditor: FieldEditor<

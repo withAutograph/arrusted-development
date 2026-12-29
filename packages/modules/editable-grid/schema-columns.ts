@@ -692,6 +692,9 @@ export function buildSchemaColumnDef(
     ...agGridLeafEditor(editor),
     cellEditorParams: {
       fieldType: { type: fieldType, label: headerName, required: field.required },
+      ...((editor === "text-cell-editor" || editor === "number-cell-editor") && ctx.draftTracker
+        ? { draftTracker: ctx.draftTracker }
+        : {}),
       ...(editor === "text-cell-editor" && ctx.revalidateCell
         ? { revalidateCell: ctx.revalidateCell }
         : {}),

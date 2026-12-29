@@ -61,6 +61,8 @@ export type EditorProps<TValue, TCommitValue = TValue> = {
   context: EditorContext;
   onCommit(next: TCommitValue): void;
   onCancel(): void;
+  commitOnBlur?: boolean;
+  draftError?: string;
   onNavigate?: (direction: "next" | "previous") => void;
   /** Reports every draft change, so a host that closes the editor itself (e.g. a grid on Tab) can keep it. */
   onDraftChange?: (draft: TCommitValue | null) => void;

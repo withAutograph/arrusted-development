@@ -28,6 +28,7 @@ import type {
   VisibleRecord,
 } from "@contracts";
 
+import type { EditorDraftTracker } from "./cell-editors/active-draft";
 import type { DiffCellParams } from "./diff-cell-renderer";
 import type {
   FieldOverrides,
@@ -73,6 +74,7 @@ export type GridColumnContext = {
   fieldValueGetter: (
     fieldId: FieldId,
   ) => (params: ValueGetterParams<VisibleRecord>) => FieldValue | null;
+  draftTracker?: EditorDraftTracker;
   revalidateCell?: (row: VisibleRecord, fieldId: FieldId) => void;
   dirtyCellClassRules: ColDef<VisibleRecord>["cellClassRules"];
   invalidCellClassRules: ColDef<VisibleRecord>["cellClassRules"];
@@ -160,8 +162,23 @@ export type StageBulkUpdateResult =
       }>;
     };
 
+export type ActiveGridEdit = {
+  rowKey: string;
+  fieldId: FieldId;
+  /** The raw input for text and numeric editors. Other editors finish inside the grid. */
+  draft: string | null;
+  valid: boolean;
+  message?: string;
+};
+
 // Hook return shape for app chrome.
 export type EditableGridController = {
+  /** The open cell in tracked host staging. */
+  activeEdit: ActiveGridEdit | null;
+  /** Stages a valid active edit and awaits the host. False means Save must stop. */
+  commitActiveEdit: () => Promise<boolean>;
+  /** Cancels the active editor and its transient projections before a host Discard. */
+  cancelActiveEdit: () => void;
   isDirty: boolean;
   dirtyCount: number;
   // Per-row digest of all pending edits, keyed by server record_id or tmp row key.
@@ -268,6 +285,8 @@ export type HostStagedCell = {
 // staging has no grid Save.
 export type HostStaging = {
   pending: ReadonlyArray<HostStagedCell>;
+  /** Use the controller's active edit methods for an external Save and Discard toolbar. */
+  trackActiveEdit?: boolean;
   // May return the stage's promise: until it settles (or `pending` shows the
   // value), the grid treats the edit as the cell's value, so an edit back to
   // the shown value is still handed over.
@@ -376,6 +395,14 @@ export type EditableRowVersionGridSurfaceProps = {
   rows: Array<VisibleRecord | MetaRowMarker>;
   columnDefs: ColDef<VisibleRecord>[];
   mode: EditableGridMode;
+  /** Single-click editing for editable columns. The default is double-click. */
+  singleClickEdit?: boolean;
+  /** Give editable data cells an input outline. */
+  highlightEditableCells?: boolean;
+  /** @internal Host-toolbar coordination from the grid hook. */
+  trackActiveEdit?: boolean;
+  /** @internal Synchronizes an open picker with the host toolbar. */
+  onCellEditingChanged?: () => void;
   isFullWidthRow: (params: IsFullWidthRowParams<VisibleRecord | MetaRowMarker>) => boolean;
   fullWidthCellRendererParams: {
     effectiveDateReadOnly?: boolean;

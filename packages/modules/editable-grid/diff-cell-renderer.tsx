@@ -22,7 +22,7 @@
 // per-column instead of the library auto-wrapping every cellRenderer
 // (keeps the library's reach narrow per AGENTS.md).
 
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { Tag } from "@autograph/components";
 import { Spinner, Undo } from "@autograph/icons";
@@ -73,21 +73,25 @@ function CellControl({
   className,
   ariaLabel,
   data,
+  tabIndex,
+  title = ariaLabel,
   onActivate,
   children,
 }: {
   className: string;
   ariaLabel: string;
-  data: Record<string, string | number>;
+  data?: Record<string, string | number>;
+  tabIndex?: number;
+  title?: string | null;
   onActivate: () => void;
   children: ReactNode;
 }) {
   const button = useRef<HTMLButtonElement | null>(null);
   const activate = useRef(onActivate);
-  useEffect(() => {
+  useLayoutEffect(() => {
     activate.current = onActivate;
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = button.current;
     if (!element) return;
     const stop = (event: Event) => event.stopPropagation();
@@ -110,8 +114,11 @@ function CellControl({
       type="button"
       className={className}
       aria-label={ariaLabel}
-      title={ariaLabel}
-      {...Object.fromEntries(Object.entries(data).map(([key, value]) => [`data-${key}`, value]))}
+      title={title ?? undefined}
+      tabIndex={tabIndex}
+      {...Object.fromEntries(
+        Object.entries(data ?? {}).map(([key, value]) => [`data-${key}`, value]),
+      )}
     >
       {children}
     </button>
@@ -196,19 +203,6 @@ export function makeDiffCellRenderer(props: {
     // renders via .ag-cell-dirty::after when both classes coexist.
     const invalidMessage =
       !!fieldId && !!rowKey ? props.invalidMessageGetter?.(rowKey, fieldId) : undefined;
-
-    const handleRevert = useCallback(
-      (event: React.MouseEvent<HTMLButtonElement>) => {
-        // Stop propagation so the click doesn't enter cell-edit mode (AG
-        // Grid treats a cell click that isn't on an editable affordance as
-        // a focus event; without stopPropagation the renderer's click would
-        // race with AG Grid's edit-on-double-click behavior on adjacent
-        // ranges).
-        event.stopPropagation();
-        if (rowKey && fieldId) props.onRevert(rowKey, fieldId);
-      },
-      [rowKey, fieldId],
-    );
 
     // Use AG Grid's pre-formatted value when present; fall back to the
     // app's formatter (passed as `formatValue`) so the renderer still
@@ -399,18 +393,20 @@ export function makeDiffCellRenderer(props: {
         {settling ? (
           spinner
         ) : (
-          <button
-            type="button"
+          <CellControl
             className="ag-cell-revert"
-            aria-label="Revert"
-            onClick={handleRevert}
+            ariaLabel="Revert"
+            title={null}
+            onActivate={() => {
+              if (rowKey && fieldId) props.onRevert(rowKey, fieldId);
+            }}
             // The revert button is purely a recovery affordance; suppress its
             // role in keyboard tab order so AG Grid's cell focus model stays
             // canonical (Tab cycles cells, not nested chrome inside cells).
             tabIndex={-1}
           >
             <Undo aria-hidden="true" className="h-[var(--size-icon-xs)] w-[var(--size-icon-xs)]" />
-          </button>
+          </CellControl>
         )}
       </span>
     );

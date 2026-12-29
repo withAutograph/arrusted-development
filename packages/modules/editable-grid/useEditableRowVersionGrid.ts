@@ -52,6 +52,7 @@ import {
   type ApplyChangeSetPayload,
 } from "./hooks/useApplyChangeSet";
 import { extractAppliedChangeSetId } from "./apply-result";
+import type { EditorDraft, EditorDraftTracker } from "./cell-editors/active-draft";
 import { useEditBuffer, type EditBufferState } from "./hooks/useEditBuffer";
 import { makeDiffCellRenderer } from "./diff-cell-renderer";
 import { buildSchemaColumnDefs, type BuildSchemaColumnsOptions } from "./schema-columns";
@@ -60,6 +61,7 @@ import type { ChangeTypeOption, MetaRowMarker } from "./row-meta-row";
 import { entriesToWrites, partitionEntriesForSave } from "./save-partitioning";
 import { EDITABLE_GRID_TEMP_ROW_KEY_PREFIX, isEditableGridTempRowKey } from "./temp-row-key";
 import type {
+  ActiveGridEdit,
   HostStagedCell,
   HostStaging,
   EditableGridController,
@@ -213,6 +215,7 @@ function useEditableRowVersionGridCore(
     current: liveBuffer,
   } = host ?? localBuffer;
   const hosted = host !== null;
+  const trackActiveEdit = hosted && hostStaging?.trackActiveEdit === true;
   // Under host staging the pending set and rows change while a cell editor
   // may be open (an agent stages another row). Rebuilding the columns would
   // close that editor, so the column callbacks read the host's latest pending
@@ -481,10 +484,108 @@ function useEditableRowVersionGridCore(
     validatorsRef.current = new Map();
   }
 
+  const validateDraft = (draft: EditorDraft): string | undefined => {
+    const row =
+      readRowsByKey().get(draft.rowKey) ??
+      newRowDrafts.find((candidate) => candidate.record_id === draft.rowKey);
+    if (!row || submitting || !draft.editable() || rowReadOnlyRef.current?.(draft.rowKey)) {
+      return "This cell is read-only.";
+    }
+    if (draft.value === undefined) return "Enter a valid number.";
+    const emptied = isEmptyPrimitive(draft.value);
+    if (emptied && requiredFieldIds.has(draft.fieldId)) return REQUIRED_CLEAR_MESSAGE;
+    const validator = validatorsRef.current?.get(draft.fieldId);
+    if (!validator) return undefined;
+    const prior = getProjectedValue(draft.rowKey, draft.fieldId);
+    const value = emptied ? null : makeFieldValue(draft.type, draft.value, prior);
+    const result = validator(value, {
+      row: rowWithPendingValue(row, draft.fieldId, value),
+      fieldId: draft.fieldId,
+    });
+    return result.ok ? undefined : result.message;
+  };
+
+  // One owner per mounted editor, including reopenings of the same cell.
+  // Its cleanup cannot end a newer editor. The ref also keeps an event's
+  // Save decision current even before React paints the next toolbar state.
+  const activeDraft = useRef<{ owner: object; draft: EditorDraft } | null>(null);
+  const editGeneration = useRef(0);
+  const [displayedDraft, setDisplayedDraft] = useState<EditorDraft | null>(null);
+  const [editingCell, setEditingCell] = useState<CellAddress | null>(null);
+  const syncEditingCell = useCallback(() => {
+    const api = gridApiRef.current;
+    if (!api || api.isDestroyed()) return;
+    const current = api.getEditingCells()[0];
+    const rowKey = current ? api.getDisplayedRowAtIndex(current.rowIndex)?.id : undefined;
+    setEditingCell(rowKey && current ? { rowKey, fieldId: current.column.getColId() } : null);
+  }, []);
+  const validateDraftRef = useRef(validateDraft);
+  validateDraftRef.current = validateDraft;
+  const draftTracker = useMemo<EditorDraftTracker | undefined>(() => {
+    if (!trackActiveEdit) return undefined;
+    return {
+      start(owner, draft) {
+        editGeneration.current += 1;
+        activeDraft.current = { owner, draft };
+        setDisplayedDraft(draft);
+      },
+      change(owner, draft) {
+        if (activeDraft.current?.owner !== owner) return;
+        activeDraft.current = { owner, draft };
+        setDisplayedDraft(draft);
+      },
+      end(owner) {
+        if (activeDraft.current?.owner !== owner) return;
+        activeDraft.current = null;
+        setDisplayedDraft(null);
+      },
+      validate: (draft) => validateDraftRef.current(draft),
+    };
+  }, [trackActiveEdit]);
+
+  const pendingStages = host?.pendingStages;
+  const commitActiveEdit = useCallback(async () => {
+    const api = gridApiRef.current;
+    const active = activeDraft.current;
+    if (!active && trackActiveEdit && api && !api.isDestroyed() && api.getEditingCells().length) {
+      return false;
+    }
+    if (
+      active &&
+      (!api || api.isDestroyed() || validateDraftRef.current(active.draft) !== undefined)
+    ) {
+      return false;
+    }
+    const generation = editGeneration.current;
+    if (active) api?.stopEditing();
+    const staged = await Promise.all(pendingStages?.() ?? []);
+    return (
+      editGeneration.current === generation &&
+      !(trackActiveEdit && api && !api.isDestroyed() && api.getEditingCells().length) &&
+      staged.every(Boolean)
+    );
+  }, [pendingStages, trackActiveEdit]);
+
+  const closeActiveEdit = useCallback(() => {
+    editGeneration.current += 1;
+    activeDraft.current = null;
+    const api = gridApiRef.current;
+    if (api && !api.isDestroyed()) api.stopEditing(true);
+    setDisplayedDraft(null);
+    setEditingCell(null);
+  }, []);
+
+  const cancelOutstandingStages = host?.cancelOutstandingStages;
+  const cancelActiveEdit = useCallback(() => {
+    closeActiveEdit();
+    if (trackActiveEdit) cancelOutstandingStages?.();
+  }, [cancelOutstandingStages, closeActiveEdit, trackActiveEdit]);
+
   // Treat modelId changes as a fresh mount; buffer metadata is model-scoped.
   // oxlint-disable-next-line react-doctor/no-cascading-set-state -- model changes reset independent buffer, validation, save outcome, and filter stores.
   useLayoutEffect(() => {
     saveOperationTokenRef.current = null;
+    closeActiveEdit();
     setAtomicSubmitting(false);
     clear();
     setInvalidCells(EMPTY_INVALID_CELLS);
@@ -492,7 +593,7 @@ function useEditableRowVersionGridCore(
     setLastSaveOutcome(EMPTY_SAVE_OUTCOME);
     setActiveBulkFilter(null);
     setShowChangesOnly(false);
-  }, [modelId, clear]);
+  }, [modelId, clear, closeActiveEdit]);
 
   const registerValidator = useCallback(
     (fieldId: FieldId, validator: FieldValidator | undefined) => {
@@ -1174,6 +1275,7 @@ function useEditableRowVersionGridCore(
       fieldSetter,
       fieldSetterFromValue,
       revalidateCell,
+      draftTracker,
       dirtyCellClassRules,
       invalidCellClassRules,
       diffCellRenderer,
@@ -1186,6 +1288,7 @@ function useEditableRowVersionGridCore(
       fieldSetter,
       fieldSetterFromValue,
       revalidateCell,
+      draftTracker,
       dirtyCellClassRules,
       invalidCellClassRules,
       diffCellRenderer,
@@ -1252,6 +1355,9 @@ function useEditableRowVersionGridCore(
   useLayoutEffect(() => {
     if (hosted) gridApiRef.current?.refreshCells({ force: true });
   }, [hosted, hostBuffer, hostRowsByKey, hostCellNote, hostCellPin, hostCellMark, hostSettled]);
+  useLayoutEffect(() => {
+    if (readOnlyRows) gridApiRef.current?.refreshCells();
+  }, [readOnlyRows, rowReadOnly]);
 
   // Per-row digest of pending edits. Walks the buffer once, groups by
   // rowKey, derives `changeType` once per row from the union of touched
@@ -1765,10 +1871,32 @@ function useEditableRowVersionGridCore(
     [activeBulkFilter, pendingChangesByRow, showChangesOnly],
   );
 
+  let activeEdit: ActiveGridEdit | null = null;
+  if (trackActiveEdit && displayedDraft) {
+    const message = validateDraft(displayedDraft);
+    activeEdit = {
+      rowKey: displayedDraft.rowKey,
+      fieldId: displayedDraft.fieldId,
+      draft: displayedDraft.text,
+      valid: message === undefined,
+      message,
+    };
+  } else if (trackActiveEdit && editingCell) {
+    activeEdit = {
+      ...editingCell,
+      draft: null,
+      valid: false,
+      message: "Finish editing this cell in the grid.",
+    };
+  }
+
   // Read mode exposes a no-op controller while still honoring Rules of Hooks.
   const controller: EditableGridController =
     mode === "read"
       ? {
+          activeEdit: null,
+          commitActiveEdit: NO_OP_COMMIT_ACTIVE_EDIT,
+          cancelActiveEdit,
           isDirty: false,
           dirtyCount: 0,
           // Edits staged before read-mode still exist but are not actionable.
@@ -1796,6 +1924,9 @@ function useEditableRowVersionGridCore(
           setBulkGroupEffectiveDate: NO_OP_SET_BULK_EFFECTIVE_DATE,
         }
       : {
+          activeEdit: trackActiveEdit ? activeEdit : null,
+          commitActiveEdit,
+          cancelActiveEdit,
           isDirty,
           dirtyCount: buffer.cellCount,
           pendingEditsHidden: 0,
@@ -1872,6 +2003,8 @@ function useEditableRowVersionGridCore(
       rows: surfaceRows,
       columnDefs,
       mode,
+      trackActiveEdit,
+      onCellEditingChanged: trackActiveEdit ? syncEditingCell : undefined,
       isFullWidthRow: isFullWidthRowCallback,
       fullWidthCellRendererParams,
       externalFilterPresent: mode === "read" ? false : externalFilterPresent,
@@ -1887,6 +2020,10 @@ function useEditableRowVersionGridCore(
 const ROW_META_HEIGHT_PX = 28;
 
 // Stable no-op references for the read-mode controller.
+async function NO_OP_COMMIT_ACTIVE_EDIT() {
+  return false;
+}
+
 async function NO_OP_SAVE(): Promise<SaveOutcome> {
   return EMPTY_SAVE_OUTCOME;
 }
@@ -2114,6 +2251,8 @@ type HostStagingBuffer = EditBufferState & {
   // Counts outstanding edits that settled: the cells repaint, so a refused
   // edit shows the host's value again.
   settled: number;
+  pendingStages: () => ReadonlyArray<Promise<boolean>>;
+  cancelOutstandingStages: () => void;
 };
 
 // Under host staging, a stable stand-in for a host cell getter that calls its
@@ -2177,33 +2316,46 @@ function useHostStagingBuffer(
   derivedRef.current = derived;
 
   // Edits handed to the host that its pending set does not show yet, by cell.
-  const outstandingRef = useRef(new Map<string, FieldValue | null>());
+  const outstandingRef = useRef(new Map<string, { value: FieldValue | null }>());
+  const stagesRef = useRef(new Set<Promise<boolean>>());
+  const pendingStages = useCallback(() => Array.from(stagesRef.current), []);
   const [settled, setSettled] = useState(0);
+  const cancelOutstandingStages = useCallback(() => {
+    stagesRef.current.clear();
+    if (outstandingRef.current.size === 0) return;
+    outstandingRef.current.clear();
+    setSettled((count) => count + 1);
+  }, []);
   useEffect(() => {
     const cells = new Map((pendingRef.current ?? []).map((cell) => [hostCellKey(cell), cell]));
     for (const [key, value] of outstandingRef.current) {
       const cell = cells.get(key);
-      if (cell !== undefined && fieldValueEqual(cell.value, value))
+      if (cell !== undefined && fieldValueEqual(cell.value, value.value))
         outstandingRef.current.delete(key);
     }
   }, [signature]);
 
   const set = useCallback((addr: CellAddress, value: PendingFieldValue) => {
     const key = hostCellKey(addr);
-    outstandingRef.current.set(key, value);
-    const staged = callbacksRef.current?.onStage({
-      rowKey: addr.rowKey,
-      fieldId: addr.fieldId,
-      value,
-    });
+    const outstanding = { value };
+    outstandingRef.current.set(key, outstanding);
+    let staged: Promise<boolean>;
+    try {
+      staged = Promise.resolve(callbacksRef.current?.onStage({ ...addr, value })).then(
+        () => true,
+        () => false,
+      );
+    } catch {
+      staged = Promise.resolve(false);
+    }
+    stagesRef.current.add(staged);
     // Settled: the host's pending set (or its refusal) speaks for the cell again.
-    void Promise.resolve(staged)
-      .catch(() => {})
-      .then(() => {
-        if (outstandingRef.current.get(key) !== value) return;
-        outstandingRef.current.delete(key);
-        setSettled((count) => count + 1);
-      });
+    void staged.then(() => {
+      stagesRef.current.delete(staged);
+      if (outstandingRef.current.get(key) !== outstanding) return;
+      outstandingRef.current.delete(key);
+      setSettled((count) => count + 1);
+    });
   }, []);
   const revert = useCallback((addr: CellAddress) => {
     callbacksRef.current?.onRevert({ rowKey: addr.rowKey, fieldId: addr.fieldId });
@@ -2232,7 +2384,7 @@ function useHostStagingBuffer(
   );
   const outstanding = useCallback((rowKey: string, fieldId: FieldId) => {
     const key = hostCellKey({ rowKey, fieldId });
-    return outstandingRef.current.has(key) ? (outstandingRef.current.get(key) ?? null) : undefined;
+    return outstandingRef.current.get(key)?.value;
   }, []);
 
   if (derived === null) return null;
@@ -2243,6 +2395,8 @@ function useHostStagingBuffer(
     settling,
     outstanding,
     settled,
+    pendingStages,
+    cancelOutstandingStages,
     set,
     updateMeta: noop,
     revert,
