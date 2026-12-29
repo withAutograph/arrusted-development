@@ -10,7 +10,7 @@ import type {
 
 import type { VisibleRecord } from "@contracts";
 
-import { EditableRowVersionGrid } from "./EditableRowVersionGrid";
+import { EDITABLE_CELL_CLASS_RULES, EditableRowVersionGrid } from "./EditableRowVersionGrid";
 import { isAdvancedGridBootstrapped, isBasicGridBootstrapped } from "./grid-state";
 import { isMetaRow } from "./row-meta-model";
 import { RowMetaRowRenderer, type MetaRowMarker } from "./row-meta-row";
@@ -29,6 +29,11 @@ const BASIC_DEFAULT_COL_DEF: ColDef<VisibleRecord> = {
   resizable: true,
   enableRowGroup: false,
   minWidth: 120,
+};
+
+const HIGHLIGHTED_COL_DEF = {
+  ...BASIC_DEFAULT_COL_DEF,
+  cellClassRules: EDITABLE_CELL_CLASS_RULES,
 };
 
 function withDefaultIsRowSelectable(
@@ -116,10 +121,14 @@ export function TieredEditableRowVersionGrid(props: TieredEditableRowVersionGrid
         theme={isEditMode ? AgGridTheme : AgGridReadTheme}
         rowData={surfaceProps.rows}
         columnDefs={communityColumns}
-        defaultColDef={BASIC_DEFAULT_COL_DEF}
+        defaultColDef={
+          surfaceProps.highlightEditableCells ? HIGHLIGHTED_COL_DEF : BASIC_DEFAULT_COL_DEF
+        }
         getRowId={(p: GetRowIdParams<VisibleRecord | MetaRowMarker>) => p.data.record_id}
-        singleClickEdit={false}
-        stopEditingWhenCellsLoseFocus
+        singleClickEdit={surfaceProps.singleClickEdit ?? false}
+        stopEditingWhenCellsLoseFocus={!surfaceProps.trackActiveEdit}
+        onCellEditingStarted={surfaceProps.onCellEditingChanged}
+        onCellEditingStopped={surfaceProps.onCellEditingChanged}
         animateRows={false}
         onGridReady={onGridReady}
         isFullWidthRow={surfaceProps.isFullWidthRow}

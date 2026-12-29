@@ -70,6 +70,7 @@ export type {
   CellNote,
   CellMark,
   CellPin,
+  ActiveGridEdit,
   HostStagedCell,
   HostStaging,
   EditableGridController,

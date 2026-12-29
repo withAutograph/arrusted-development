@@ -543,6 +543,29 @@ including handlers passed through a props spread. When both callbacks are
 supplied, the field sends the React event to `onChange` and the value to
 `onValueChange`.
 
+### Host-managed grid toolbars
+
+Pass `trackActiveEdit: true` on `hostStaging` when a preview grid has its own
+Save and Discard toolbar. The controller's `activeEdit` reports the cell's
+record and field IDs, raw text, validity and validation message for text and
+number inputs. The grid uses the field's existing validator. Finish other
+editor types inside the grid before saving.
+
+Enable Discard when an editor is open or there are staged changes. Call
+`controller.cancelActiveEdit()` before clearing the host's staged changes.
+If `onStage` can still be running, invalidate those requests before clearing
+so that a late completion cannot repopulate the host's staging store.
+Disable Save when `controller.activeEdit?.valid === false`. From the Save
+handler, await `controller.commitActiveEdit()` and submit only if it returns
+`true`. Read from the host's current staging store after that call. A React
+render's closed-over `pending` array may still contain an earlier value.
+When `onStage` performs asynchronous work, return its promise and reject it
+if staging fails.
+
+Pass `highlightEditableCells` on `EditableRowVersionGrid` for an outline on
+editable cells. It follows the current mode, column editability and row
+locks. Pass `singleClickEdit` to open editors with one click.
+
 ### Native form values
 
 Give related checkboxes the same `name` and distinct string `value` props.

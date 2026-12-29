@@ -19,6 +19,7 @@ import type { EditableRowVersionGridSurfaceProps } from "./types";
 import "./dirty-glyph.css";
 import "./diff-cell.css";
 import "./invalid-cell.css";
+import "./editable-cell.css";
 import "./cell-editor-mount.css";
 import "./row-meta-row.css";
 import "./header-chrome.css";
@@ -31,6 +32,18 @@ const DEFAULT_COL_DEF: ColDef<VisibleRecord> = {
   enableRowGroup: true,
   minWidth: 120,
 };
+
+export const EDITABLE_CELL_CLASS_RULES: ColDef<VisibleRecord>["cellClassRules"] = {
+  "ag-cell-editable-affordance": ({ data, node, column, colDef }) =>
+    !!data &&
+    !node.group &&
+    !node.footer &&
+    !isMetaRow(data) &&
+    colDef.colId === column.getColId() &&
+    column.isCellEditable(node),
+};
+
+const HIGHLIGHTED_COL_DEF = { ...DEFAULT_COL_DEF, cellClassRules: EDITABLE_CELL_CLASS_RULES };
 
 // Leave auto-group column undefined so AG Grid's default renderer preserves
 // source-column valueFormatters. Count styling lives in header-chrome.css.
@@ -83,10 +96,12 @@ export function EditableRowVersionGrid(props: EditableRowVersionGridSurfaceProps
         theme={isEditMode ? AgGridTheme : AgGridReadTheme}
         rowData={props.rows}
         columnDefs={props.columnDefs as ColDef<VisibleRecord | MetaRowMarker>[]}
-        defaultColDef={DEFAULT_COL_DEF}
+        defaultColDef={props.highlightEditableCells ? HIGHLIGHTED_COL_DEF : DEFAULT_COL_DEF}
         getRowId={(p: GetRowIdParams<VisibleRecord | MetaRowMarker>) => p.data.record_id}
-        singleClickEdit={false}
-        stopEditingWhenCellsLoseFocus
+        singleClickEdit={props.singleClickEdit ?? false}
+        stopEditingWhenCellsLoseFocus={!props.trackActiveEdit}
+        onCellEditingStarted={props.onCellEditingChanged}
+        onCellEditingStopped={props.onCellEditingChanged}
         animateRows={false}
         // Pivot controls stay hidden until the page wires pivot data.
         sideBar={{

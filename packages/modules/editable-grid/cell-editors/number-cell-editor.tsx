@@ -5,19 +5,21 @@
 //
 // FieldValue type emitted: "number" (decimal string).
 
-import type { ReactElement } from "react";
-import type { CustomCellEditorProps } from "ag-grid-react";
+import { useRef, type ReactElement } from "react";
+import { useGridCellEditor, type CustomCellEditorProps } from "ag-grid-react";
 
 import { NumberCellEditor as NumberCellEditorLeaf } from "@autograph/components";
+import type { VisibleRecord } from "@contracts";
 import type { EditorContext } from "@autograph/components";
 
+import { normalizeDecimalInput } from "../../../design-systems/core/components/editors/decimal";
+import { useTrackedDraft, type TrackedDraftParams } from "./active-draft";
 import { fieldTypeMetaFromParams, rowKeyFromParams, type LeafCellEditorParams } from "./shared";
 
 export function NumberCellEditorAdapter(
-  props: CustomCellEditorProps<unknown, string> & LeafCellEditorParams,
+  props: CustomCellEditorProps<VisibleRecord, string> & LeafCellEditorParams & TrackedDraftParams,
 ): ReactElement {
-  const initialValue =
-    typeof props.value === "string" ? props.value : props.value == null ? "" : String(props.value);
+  const initialValue = useRef(props.value == null ? "" : String(props.value)).current;
   const fieldId = String(props.column.getColId());
   const context: EditorContext = {
     rowKey: rowKeyFromParams(props),
@@ -25,10 +27,16 @@ export function NumberCellEditorAdapter(
     fieldType: fieldTypeMetaFromParams(props, "number"),
   };
 
+  const tracked = useTrackedDraft(props, initialValue, "number", parseDraft);
+  useGridCellEditor({ isCancelAfterEnd: tracked.invalid });
+
   return (
     <NumberCellEditorLeaf.Component
       initialValue={initialValue}
       context={context}
+      commitOnBlur={!props.draftTracker}
+      draftError={tracked.error}
+      onDraftChange={(next) => tracked.change(next ?? "")}
       onCommit={(next) => {
         // See text-cell-editor.tsx for the rationale on direct setDataValue.
         props.node.setDataValue(props.column, next, "edit");
@@ -39,4 +47,8 @@ export function NumberCellEditorAdapter(
       }}
     />
   );
+}
+
+function parseDraft(text: string): string | undefined {
+  return text.trim() === "" ? "" : (normalizeDecimalInput(text) ?? undefined);
 }

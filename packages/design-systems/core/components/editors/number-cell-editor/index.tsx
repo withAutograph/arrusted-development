@@ -12,7 +12,7 @@ function isValidDecimalInput(value: string) {
 }
 
 function NumberCellEditorComponent(props: EditorProps<NumberCellEditorValue>) {
-  const { initialValue, onCancel, onCommit, onNavigate } = props;
+  const { initialValue, onCancel, onCommit, onDraftChange, onNavigate } = props;
   const [value, setValue] = useState(initialValue);
   const [error, setError] = useState(() =>
     initialValue.trim().length > 0 && !isValidDecimalInput(initialValue)
@@ -23,7 +23,7 @@ function NumberCellEditorComponent(props: EditorProps<NumberCellEditorValue>) {
   const errorId = useId();
 
   function commit(options: { emptyNoopAction?: "cancel" | "none" } = {}) {
-    if (finishedRef.current) {
+    if (finishedRef.current || props.draftError) {
       return false;
     }
     if (initialValue.trim().length === 0 && value.trim().length === 0) {
@@ -59,19 +59,18 @@ function NumberCellEditorComponent(props: EditorProps<NumberCellEditorValue>) {
     onCancel();
   }
 
+  const message = props.draftError ?? error;
   return (
     <div className="grid gap-[var(--space-1)]">
       <TextField
-        aria-describedby={error ? errorId : undefined}
-        aria-invalid={error ? true : undefined}
+        aria-describedby={message ? errorId : undefined}
+        aria-invalid={message ? true : undefined}
         aria-label={props.context.fieldType.label ?? props.context.fieldId}
         autoFocus
         inputMode="decimal"
         size="sm"
         value={value}
-        onBlur={() => {
-          void commit();
-        }}
+        onBlur={props.commitOnBlur === false ? undefined : () => commit()}
         onKeyDown={(event) => {
           // stopPropagation on Enter/Escape so AG Grid's v33 cell-bound listener
           // doesn't race React (see `docs/known-footguns.md` "Editable Grid Host").
@@ -98,18 +97,19 @@ function NumberCellEditorComponent(props: EditorProps<NumberCellEditorValue>) {
         }}
         onValueChange={(next) => {
           setValue(next);
+          onDraftChange?.(next);
           if (error) {
             setError(null);
           }
         }}
       />
-      {error ? (
+      {message ? (
         <span
           id={errorId}
           role="alert"
           className="text-[length:var(--text-caption)] text-[var(--color-status-danger)]"
         >
-          {error}
+          {message}
         </span>
       ) : null}
     </div>

@@ -133,6 +133,7 @@ export type {
   EditableGridPreviewController,
   EditableRowVersionGridSurfaceProps,
   GridColumnContext,
+  ActiveGridEdit,
   HostStagedCell,
   HostStaging,
   PreparedAtomicGridSave,
