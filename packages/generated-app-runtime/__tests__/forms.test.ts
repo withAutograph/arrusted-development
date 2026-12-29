@@ -471,6 +471,7 @@ test("toFormError projects only declared, accepted structured errors", () => {
     ok: false,
     code: "constraint_violation",
     message: "This value does not satisfy the required rules",
+    constraintViolation: { constraintId: "asset_cost_nonnegative", fieldIds: ["cost"] },
     fieldErrors: {
       cost: {
         code: "constraint_violation",
@@ -593,7 +594,8 @@ test("toFormError maps immutable_field only for declared mutable: false fields",
   ).toBeUndefined();
 });
 
-test("toFormError maps relation_paths_equal constraints on both root and watched models", () => {
+test.each([false, true])("toFormError maps relation paths (reverse: %s)", (reverse) => {
+  const referencedFieldIds = reverse ? ["batch", "order"] : ["order", "batch"];
   const crossRecordOps = createDataClient(
     {
       formatVersion: 1,
@@ -606,12 +608,17 @@ test("toFormError maps relation_paths_equal constraints on both root and watched
           message: "An order and a batch on one link must belong to the same account",
           expression: {
             type: "relation_paths_equal",
-            paths: [
-              ["order", "account"],
-              ["batch", "account"],
-            ],
+            paths: reverse
+              ? [
+                  ["batch", "account"],
+                  ["order", "account"],
+                ]
+              : [
+                  ["order", "account"],
+                  ["batch", "account"],
+                ],
           },
-          referencedFieldIds: ["order", "batch"],
+          referencedFieldIds,
           watchedModelFields: {
             link: ["order", "batch"],
             order: ["account"],
@@ -652,7 +659,7 @@ test("toFormError maps relation_paths_equal constraints on both root and watched
           fields: [
             {
               id: "account",
-              name: "account",
+              name: "accountLink",
               type: "relation",
               required: true,
               target_model: "account",
@@ -684,8 +691,11 @@ test("toFormError maps relation_paths_equal constraints on both root and watched
     details: [
       { path: "model", code: "constraint_violation", message: "link" },
       { path: "constraint", code: "constraint_violation", message: "link_same_account" },
-      { path: "field", code: "constraint_violation", message: "order" },
-      { path: "field", code: "constraint_violation", message: "batch" },
+      ...referencedFieldIds.map((fieldId) => ({
+        path: "field",
+        code: "constraint_violation",
+        message: fieldId,
+      })),
       {
         path: "record",
         code: "constraint_violation",
@@ -700,19 +710,30 @@ test("toFormError maps relation_paths_equal constraints on both root and watched
     ok: false,
     code: "constraint_violation",
     message: expectedMessage,
+    constraintViolation: { constraintId: "link_same_account", fieldIds: ["batch", "order"] },
     fieldErrors: {
       order: { code: "constraint_violation", message: expectedMessage },
       batch: { code: "constraint_violation", message: expectedMessage },
     },
   });
+  expect(crossRecordOps.link.toFormError(violation, { fields: ["order"] as const })).toEqual({
+    ok: false,
+    code: "constraint_violation",
+    message: expectedMessage,
+    constraintViolation: { constraintId: "link_same_account", fieldIds: ["order"] },
+    fieldErrors: {
+      order: { code: "constraint_violation", message: expectedMessage },
+    },
+  });
   expect(
-    crossRecordOps.batch.toFormError(violation, { fields: ["account", "name"] as const }),
+    crossRecordOps.batch.toFormError(violation, { fields: ["accountLink", "name"] as const }),
   ).toEqual({
     ok: false,
     code: "constraint_violation",
     message: expectedMessage,
+    constraintViolation: { constraintId: "link_same_account", fieldIds: ["account"] },
     fieldErrors: {
-      account: { code: "constraint_violation", message: expectedMessage },
+      accountLink: { code: "constraint_violation", message: expectedMessage },
     },
   });
   // Unrelated model does not claim the violation.

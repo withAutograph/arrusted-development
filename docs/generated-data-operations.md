@@ -756,8 +756,12 @@ mise run check:types-diagnostics -- packages/generated-app-runtime/tsconfig.json
   Use `import type` from `@/schema` for these types. Use
   `model.toFormError(error, { fields: ["fieldName"] })` with an exact writable
   field tuple; an undefined result is unexpected and must be rethrown. Never
-  classify `Error.message` or serialize database diagnostics, IDs, values,
-  paths, SQL, or constraint names.
+  classify `Error.message` or serialize raw database diagnostics.
+  A mapped constraint violation adds `constraintViolation` with the declared
+  `constraintId` and a sorted `fieldIds` array of affected fields from the
+  form's writable allowlist. Treat these schema IDs as a set. `fieldErrors`
+  uses form field names. For relation path violations on a watched model, both
+  refer to that model's fields.
   A `unique_field_conflict` maps to a `conflict` on its one field when that
   field is `is_unique`, or on every selected member when its fields are exactly
   one of the model's declared `unique_together` sets (generated model metadata

@@ -9,6 +9,11 @@ export type FormError<Field extends string = string> = {
   ok: false;
   code: FormErrorCode;
   message: string;
+  /** A declared constraint and its affected fields within the form's writable allowlist. */
+  constraintViolation?: {
+    readonly constraintId: string;
+    readonly fieldIds: readonly string[];
+  };
   fieldErrors: Partial<
     Record<
       Field,
