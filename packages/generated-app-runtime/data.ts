@@ -117,7 +117,7 @@ export type DataAuthorization = {
   };
   grants: {
     fieldEvaluation: "per_matching_record_predicate";
-    recordPredicates: readonly ("all" | "actor_equals_field")[];
+    recordPredicates: readonly ("all" | "actor_equals_field" | "member_of")[];
     history: "current_policy_all_or_error_temporal_images";
     historyMetadata?: readonly ("$historyActorId" | "$historyNotes")[];
   };

@@ -433,6 +433,28 @@ describe("createAppRoutes & gridSchema", () => {
       };
       await verify(createAppRoutes(scoped), ["name"]);
       await verify(createAppRoutes({ ...scoped, role: "names" }), ["name"]);
+      // Membership of two distinct groups on the same relation need not
+      // cover the same rows. Only combine columns within one predicate.
+      const member = {
+        kind: "member_of",
+        field: "project",
+        membership_model: "project_member",
+        membership_field: "project",
+        actor_field: "user_id",
+      };
+      const members = [
+        { ...config.grants[0]!, record: member },
+        { ...config.grants[1]!, record: member },
+      ];
+      await verify(createAppRoutes({ ...config, grants: members }), ["name", "domain"]);
+      const guest = { ...member, membership_model: "project_guest" };
+      await verify(
+        createAppRoutes({
+          ...config,
+          grants: [...members, { ...config.grants[0]!, record: guest }],
+        }),
+        ["name"],
+      );
       active.delete("names");
       await verify(routes, ["domain"]);
       await verify(limited, []);

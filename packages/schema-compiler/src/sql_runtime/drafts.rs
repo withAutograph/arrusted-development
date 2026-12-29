@@ -292,8 +292,8 @@ begin
   if not coalesce((policy_snapshot->>'declared')::boolean, false) then
     return jsonb_build_object('allowed', true, 'allow_actor_id', true, 'allow_notes', true);
   end if;
-  policy := policy_snapshot->'policy';
   request_actor := kernel_policy_request_actor(requested_app_id, requested_customer_id);
+  policy := kernel_policy_resolve_memberships(policy_snapshot->'policy');
 
   select *
   into cs
@@ -1298,7 +1298,7 @@ begin
   perform kernel_draft_require_scope(app_id, customer_id);
   perform set_config('kernel.app_id', app_id, true);
   perform set_config('kernel.customer_id', customer_id, true);
-  policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
+  policy_snapshot := kernel_policy_record_snapshot(app_id, customer_id);
   select coalesce(jsonb_agg(jsonb_build_object(
     'id', cs.id, 'schema_revision_id', cs.schema_revision_id,
     'actor_id', case when coalesce((access->>'allow_actor_id')::boolean, false) then cs.actor_id else null end,
@@ -1346,7 +1346,7 @@ begin
   select schema_revision_id, status into revision_id, current_status from change_set
   where id = change_set_id and change_set.app_id = kernel_draft_api.app_id and change_set.customer_id = kernel_draft_api.customer_id;
   if not found then perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id)); end if;
-  policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
+  policy_snapshot := kernel_policy_record_snapshot(app_id, customer_id);
   policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
   if policy_declared then
     access := kernel_policy_change_set_authorize(app_id, customer_id, change_set_id, 'read', policy_snapshot);
@@ -1953,7 +1953,7 @@ begin
     return kernel_draft_contract_error('operation', 'invalid', 'operation must be get, by_session, reply or resolve');
   end if;
   perform kernel_draft_require_scope(app_id, customer_id);
-  policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
+  policy_snapshot := kernel_policy_record_snapshot(app_id, customer_id);
   if op = 'by_session' then
     -- The change sets a session saved (draft or mainline), newest first, each
     -- with its threads.

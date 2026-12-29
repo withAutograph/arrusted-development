@@ -214,7 +214,14 @@ package schema
 
 #AuthorizationRecordPredicate:
 	close({kind: "all"}) |
-	close({kind: "actor_equals_field", field: #NonEmptyString})
+	close({kind: "actor_equals_field", field: #NonEmptyString}) |
+	close({
+		kind:             "member_of"
+		field:            #NonEmptyString
+		membership_model: #NonEmptyString
+		membership_field: #NonEmptyString
+		actor_field:      #NonEmptyString
+	})
 
 #ConstraintManifest: close({
 	id:         #NonEmptyString

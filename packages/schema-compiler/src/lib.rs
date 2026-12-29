@@ -112,7 +112,15 @@ pub enum AuthorizationOperation {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AuthorizationRecordPredicate {
     All,
-    ActorEqualsField { field: String },
+    ActorEqualsField {
+        field: String,
+    },
+    MemberOf {
+        field: String,
+        membership_model: String,
+        membership_field: String,
+        actor_field: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -979,8 +987,26 @@ fn normalize_authorization(manifest: &mut AppManifest) -> Result<(), CompileErro
             &format!("{path}.read_relations"),
             false,
         )?;
-        if let AuthorizationRecordPredicate::ActorEqualsField { field } = &mut grant.record {
-            *field = compiler_identifier(&format!("{path}.record.field"), field)?;
+        if let AuthorizationRecordPredicate::MemberOf {
+            membership_model,
+            membership_field,
+            actor_field,
+            ..
+        } = &mut grant.record
+        {
+            *membership_model =
+                compiler_identifier(&format!("{path}.record.membership_model"), membership_model)?;
+            *membership_field =
+                compiler_identifier(&format!("{path}.record.membership_field"), membership_field)?;
+            *actor_field = compiler_identifier(&format!("{path}.record.actor_field"), actor_field)?;
+            if let Some(join) = manifest.models.iter().find(|model| {
+                normalize_identifier(&model.id).is_ok_and(|id| id == *membership_model)
+            }) {
+                membership_model.clone_from(&join.id);
+                let ids: Vec<_> = join.fields.iter().map(|f| f.id.as_str()).collect();
+                resolve_authorization_identity(membership_field, &ids);
+                resolve_authorization_identity(actor_field, &ids);
+            }
         }
         // Logical IDs remain lossless in Schema; normalized spelling is only a
         // reference lookup aid, never a replacement for the declared identity.
@@ -1026,7 +1052,10 @@ fn normalize_authorization(manifest: &mut AppManifest) -> Result<(), CompileErro
             for relation in &mut grant.read_relations {
                 resolve_authorization_identity(relation, &relation_ids);
             }
-            if let AuthorizationRecordPredicate::ActorEqualsField { field } = &mut grant.record {
+            if let AuthorizationRecordPredicate::ActorEqualsField { field }
+            | AuthorizationRecordPredicate::MemberOf { field, .. } = &mut grant.record
+            {
+                *field = compiler_identifier(&format!("{path}.record.field"), field)?;
                 resolve_authorization_identity(field, &field_ids);
             }
         }
@@ -1228,6 +1257,39 @@ fn validate_authorization(
             &grant.read_relations,
             &format!("{path}.read_relations"),
         )?;
+        if let AuthorizationRecordPredicate::MemberOf {
+            field,
+            membership_model,
+            membership_field,
+            actor_field,
+        } = &grant.record
+        {
+            let invalid = || {
+                CompileError::new(
+                    "invalid_authorization_membership",
+                    format!("{path}.record"),
+                    "member_of requires an active membership entity, required relations to the same parent and a required text actor field",
+                )
+            };
+            let (join, join_fields) = index.get(membership_model.as_str()).ok_or_else(invalid)?;
+            let parent = fields.get(field.as_str()).ok_or_else(invalid)?;
+            let scope = join_fields
+                .get(membership_field.as_str())
+                .ok_or_else(invalid)?;
+            let actor = join_fields.get(actor_field.as_str()).ok_or_else(invalid)?;
+            if join.kind != ManifestModelKind::Entity
+                || join.lifecycle != SchemaElementLifecycle::Active
+                || [parent, scope, actor]
+                    .iter()
+                    .any(|f| !f.required || f.lifecycle != SchemaElementLifecycle::Active)
+                || actor.field_type != ManifestFieldType::Text
+                || parent.field_type != ManifestFieldType::Relation
+                || scope.field_type != ManifestFieldType::Relation
+                || parent.target_model != scope.target_model
+            {
+                return Err(invalid());
+            }
+        }
         if let AuthorizationRecordPredicate::ActorEqualsField { field } = &grant.record {
             let owner = fields.get(field.as_str()).ok_or_else(|| {
                 CompileError::new(

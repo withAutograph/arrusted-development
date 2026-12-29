@@ -114,7 +114,7 @@ begin
   select coalesce(jsonb_agg(distinct grant_value.value#>>'{record,field}'), '[]'::jsonb) into predicate_fields
   from jsonb_array_elements(coalesce(kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')#>'{policy,grants}', '[]'::jsonb)) grant_value(value)
   where grant_value.value->>'model' = kernel_work_capture.model_id
-    and grant_value.value#>>'{record,kind}' = 'actor_equals_field';
+    and grant_value.value#>>'{record,kind}' in ('actor_equals_field','member_of');
   declared_predicates := not exists (
     select 1 from jsonb_array_elements_text(predicate_fields) predicate(field_id)
     where not exists (select 1 from jsonb_array_elements(model->'fields') d where d->>'id' = predicate.field_id)
@@ -910,7 +910,7 @@ begin
   if exists (select 1 from jsonb_array_elements(prepared) p where p->'canonical' ? 'gone') then
     raise exception 'record_target_missing: staged target is gone';
   end if;
-  policy := kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy';
+  policy := kernel_policy_record_snapshot(request->>'app_id', request->>'customer_id')->'policy';
   if policy is not null and policy <> 'null'::jsonb then
     published_edits := prepared;
     if prepared @> '[{"canonical":{"version_id":null}}]'::jsonb then
@@ -934,7 +934,7 @@ begin
     from (
       select model_id, captured || jsonb_build_object('predicates', (
           select coalesce(jsonb_agg(g#>>'{record,field}'), '[]'::jsonb) from jsonb_array_elements(captured->'grants') g
-          where g#>>'{record,kind}' = 'actor_equals_field')) captured
+          where g#>>'{record,kind}' in ('actor_equals_field','member_of'))) captured
       from (
         select model_id, kernel_policy_capture_grants(policy || '{"draft_context":true}'::jsonb, model_id, 'update') captured
         from (select distinct p#>>'{change,model_id}' model_id from jsonb_array_elements(published_edits) p) models

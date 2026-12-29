@@ -1224,6 +1224,34 @@ An exact authenticated-input digest permits an authorized receipt lookup before
 transient payload retrieval; both lookup and apply enforce current permissions.
 See [Generated Data Operations](generated-data-operations.md#atomic-source-identity-resolution).
 
+### Current membership grants
+
+A grant on a task can restrict access to members of its project. Set its
+`record` predicate in CUE as follows.
+
+```cue
+record: {
+    kind:             "member_of"
+    field:            "project"
+    membership_model: "project_member"
+    membership_field: "project"
+    actor_field:      "user_id"
+}
+```
+
+Both project fields must be required relations to the same model. The
+membership entity's required text field `user_id` holds the authenticated
+actor ID. Restrict writes to that entity to trusted membership managers.
+The grant still controls the role, operations and visible fields. It does
+not grant permission to read the membership model.
+
+Each operation checks published membership effective on the current UTC
+date, even for a historical data date. Private edits and submitted drafts
+cannot grant access. Once a revocation commits, the next operation on an
+open connection checks the new membership, including on retries. An update
+that moves a task must be permitted on both projects. Independent grants
+still apply.
+
 ## Reads And History
 
 Custom app `recordsGET` rejects missing or invalid calendar dates with HTTP 400.

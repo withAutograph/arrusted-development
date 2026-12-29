@@ -433,7 +433,7 @@ begin
           -- An archived field is absent from the active candidate both before
           -- and after Undo. It must still be removable from the pending list.
           perform kernel_work_check_creation_edit(
-            kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy',
+            kernel_policy_record_snapshot(request->>'app_id', request->>'customer_id')->'policy',
             request->>'model_id', canonical->'policy_values',
             case when canonical->'_archived' ? (request->>'field_id') then '{}'::jsonb
               else jsonb_build_object(request->>'field_id', entry->'restore') end);
@@ -456,7 +456,7 @@ begin
         perform kernel_work_canonical_map(request, session, jsonb_build_array(jsonb_build_object(
           'model_id', request->>'model_id', 'record_id', request->>'record_id')));
         perform kernel_work_check_creation_edit(
-          kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy',
+          kernel_policy_record_snapshot(request->>'app_id', request->>'customer_id')->'policy',
           request->>'model_id', '{}'::jsonb, '{}'::jsonb);
       else
         -- An agent's staged entries carry its context's turn; human edits none.
@@ -481,7 +481,7 @@ begin
       if canonical ? 'gone' then
         raise exception 'record_target_missing: staged target is gone';
       end if;
-      policy := kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy';
+      policy := kernel_policy_record_snapshot(request->>'app_id', request->>'customer_id')->'policy';
       if policy is not null and policy <> 'null'::jsonb then
         -- Delete covers every populated field. The working overlay reads only selected fields.
         select value into delete_model from jsonb_array_elements(schema_json->'models')
@@ -1165,7 +1165,7 @@ begin
     -- A rule may stop matching a private record. Check the resulting
     -- creation just as for field Undo, before returning any removed targets.
     if op in ('rule_parameters', 'rule_remove') and removed @> '[{"base_version":null}]'::jsonb then
-      policy := kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy';
+      policy := kernel_policy_record_snapshot(request->>'app_id', request->>'customer_id')->'policy';
       for entry in select value from jsonb_array_elements(removed) where value ? 'base_version' loop
         canonical := images->(jsonb_build_array(entry->>'model_id', entry->>'record_id')::text);
         perform kernel_work_check_creation_edit(policy, entry->>'model_id', canonical->'policy_values',

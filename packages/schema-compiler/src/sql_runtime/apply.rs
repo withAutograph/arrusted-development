@@ -856,6 +856,8 @@ declare replay_set record; replay_schema jsonb; model jsonb; model_id text; vers
   receipt_values jsonb;
   relation_as_of date;
 begin
+  -- Integration receipts can also enter here without going through apply.
+  policy := kernel_policy_resolve_memberships(policy);
   select schema_revision_id, created_with_mode, status, applied_order, replay_subjects into replay_set from change_set where id = replay_change_set_id and app_id = app and customer_id = customer;
   if not found then perform kernel_apply_fail('schema_drift', 'Schema drift detected', 'idempotency_key', 'replay_change_set_missing', replay_change_set_id::text); end if;
   select schema into replay_schema from schema_revision where id = replay_set.schema_revision_id and app_id = app and customer_id = customer;
@@ -2682,6 +2684,7 @@ begin
         'request actor_id must match the trusted actor binding'
       );
     end if;
+    policy := kernel_policy_resolve_memberships(policy);
     -- Source writers separately prove administrator-provisioned service authority
     -- at the reserved source-identity gate. Agents never acquire that authority,
     -- and a context marked as agent is an agent whatever its membership says.

@@ -518,7 +518,7 @@ pub fn compile_with_predecessors(
         json!({
             "version": 1,
             "membership": {"required": true, "identity": "exact_principal_app_customer_actor_role", "roles": "current_active_memberships"},
-            "grants": {"fieldEvaluation": "per_matching_record_predicate", "recordPredicates": ["all", "actor_equals_field"], "history": "current_policy_all_or_error_temporal_images", "historyMetadata": ["$historyActorId", "$historyNotes"]},
+            "grants": {"fieldEvaluation": "per_matching_record_predicate", "recordPredicates": ["all", "actor_equals_field", "member_of"], "history": "current_policy_all_or_error_temporal_images", "historyMetadata": ["$historyActorId", "$historyNotes"]},
             "supported": [
                 "create", "get", "list", "listAll", "update", "delete", "count", "countBy", "aggregate",
                 "history", "relation_list", "work_sessions", "draft_lifecycle", "revert_lifecycle",
