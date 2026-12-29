@@ -158,7 +158,9 @@ Start with the task the person came to do. Keep an approved prototype's
 pages and replace sample data with generated operations. For example, someone
 receiving a shipment should be able to enter the delivery and its items,
 check the result and submit once without visiting several tables.
-See [Add a page](references/add-page.md) for custom workflows.
+For custom workflows, [choose existing UI components by task](../design-app/references/ui-composition.md)
+and follow [Add a page](references/add-page.md) for authorized reads and writes.
+Use the prototype examples for layout only. Replace sample state with real operations.
 
 Use **Canvas** when the task is to browse or edit table rows, import a file
 or make bulk changes. Each table has an entry at `/tables/<model>` where a
