@@ -816,7 +816,12 @@ type ModelOperations<D extends DataDefinition, M extends DataModel> = {
     target: ExistingTarget<D, M>,
     options: WriteOptions & VersionOption<D>,
   ): Promise<AppliedChangeSet>;
-  /** Read field-level change history up to asOf. `limit` counts saved record versions (default 50, maximum 100); each version returns one entry per changed field. */
+  /**
+   * Read record snapshots up to asOf, including unchanged field values.
+   * The actor on a version may have inherited a value. Do not infer its author
+   * from the oldest visible snapshot or across a withheld value.
+   * `limit` counts record versions (default 50, maximum 100).
+   */
   history(input: { id: string; asOf?: string; limit?: number }): Promise<FieldHistoryEntry[]>;
   writes: {
     /**

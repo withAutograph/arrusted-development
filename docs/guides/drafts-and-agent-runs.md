@@ -210,6 +210,21 @@ try {
 > A matching replay of `agentRuns.record` with the old `runId` retains the old
 > revision; a conflicting payload fails with `agent_run_conflict`.
 
+## Add information from the same evidence
+
+Suppose the delivery note above was approved and a later pass finds a tracking
+number in the same message. Record a new run with the same
+`sourceArtifacts: [{ messageId: "msg-123" }]` and use its run ID as `sourceRef`.
+Read the note at the intended date. Propose the revised body with
+`agentOps.note.writes.update(note.id, { body }, { ifVersion: note.$version })` on the
+agent's operations client, using `apply` in draft mode with a new key for this
+correction. Preserve the existing text when adding the number.
+
+Retry that correction with the same key and original inputs. If someone
+edited the note in the meantime and the version check fails, reread the note
+and reconcile the edits before proposing a new change. If the first draft
+is still pending, revise that proposal instead.
+
 ## Correct one field in a saved proposal
 
 After reviewing the draft above, use its model ID, record ID, effective
