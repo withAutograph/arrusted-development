@@ -16,6 +16,7 @@ import type { GridApi } from "ag-grid-community";
 import type { Schema, VisibleRecord } from "@contracts";
 
 import { bootstrapAdvancedGrid } from "../grid-advanced";
+import type { FieldOverrides } from "../schema-columns";
 import {
   EditableRowVersionGrid,
   useEditableRowVersionGridPreview,
@@ -38,6 +39,7 @@ const SCHEMA: Schema = {
       fields: [
         { id: "name", label: "Name", type: "text", required: true },
         { id: "label", label: "Label", type: "text", required: false },
+        { id: "quantity", label: "Quantity", type: "number", required: false },
         { id: "owner", label: "Owner", type: "relation", required: false, target_model: "person" },
       ],
     },
@@ -51,7 +53,11 @@ const ROWS: [VisibleRecord, VisibleRecord] = [
   {
     record_id: "w-1",
     effective_start: "2026-01-01",
-    values: { name: text("North"), label: text("Alpha") },
+    values: {
+      name: text("North"),
+      label: text("Alpha"),
+      quantity: { type: "number", value: "10" },
+    },
     custom_fields: [],
   },
   {
@@ -68,12 +74,14 @@ const OPTIONS = {
   ],
 };
 
-type Sinks = Pick<HostStaging, "onStage" | "onRevert">;
+type Sinks = Pick<HostStaging, "onStage" | "onRevert" | "onPaste">;
 
 function mount(options: {
   rows?: VisibleRecord[];
+  schema?: Schema;
   pending: HostStagedCell[];
   sinks: Sinks;
+  fieldOverrides?: FieldOverrides;
   trackActiveEdit?: boolean;
   cellNote?: (rowKey: string, fieldId: string) => CellNote | undefined;
   rowReadOnly?: (rowKey: string) => boolean;
@@ -82,6 +90,7 @@ function mount(options: {
   let controller: ReturnType<typeof useEditableRowVersionGridPreview>["controller"] | null = null;
   let setPending: (next: HostStagedCell[]) => void = () => {};
   let setRows: (next: VisibleRecord[]) => void = () => {};
+  let setModelId: (next: string) => void = () => {};
   type NoteGetter = (rowKey: string, fieldId: string) => CellNote | undefined;
   let setCellNote: (next: NoteGetter | undefined) => void = () => {};
   let columnDefs: unknown = null;
@@ -90,17 +99,20 @@ function mount(options: {
   function Harness() {
     const [rows, updateRows] = useState(options.rows ?? ROWS);
     setRows = updateRows;
+    const [modelId, updateModelId] = useState("widget");
+    setModelId = updateModelId;
     const [pending, update] = useState(options.pending);
     setPending = update;
     const [cellNote, updateNote] = useState(() => options.cellNote);
     setCellNote = (next) => updateNote(() => next);
     const grid = useEditableRowVersionGridPreview({
-      modelId: "widget",
+      modelId,
       asOf: "2026-10-19",
       scope: { appId: "demo", customerId: "demo" },
       rows,
-      schema: SCHEMA,
-      model: "widget",
+      schema: options.schema ?? SCHEMA,
+      model: modelId,
+      fieldOverrides: options.fieldOverrides,
       relationOptionsByModel: OPTIONS,
       hostStaging: { pending, ...options.sinks, trackActiveEdit: options.trackActiveEdit },
       cellNote,
@@ -128,6 +140,7 @@ function mount(options: {
     columnDefs: () => columnDefs,
     onCellClicked,
     setRows: (next: VisibleRecord[]) => act(() => setRows(next)),
+    setModelId: (next: string) => act(() => setModelId(next)),
     setPending: (next: HostStagedCell[]) => act(() => setPending(next)),
     setCellNote: (next: NoteGetter | undefined) => act(() => setCellNote(next)),
   };
@@ -136,7 +149,200 @@ function mount(options: {
 const cell = (rowId: string, colId: string) =>
   document.querySelector<HTMLElement>(`[row-id="${rowId}"] [col-id="${colId}"]`)!;
 
+function pasteInto(target: HTMLElement, content: string) {
+  return fireEvent.paste(target, {
+    clipboardData: { types: ["text/plain"], getData: () => content },
+  });
+}
+
 describe("host-owned staging", () => {
+  it("validates the first paste on mount and after a model change with stable options", async () => {
+    const onPaste = vi.fn(() => ({ ok: true as const }));
+    const validate = vi.fn(() => ({ ok: false as const, message: "Reserved label." }));
+    const grid = mount({
+      schema: {
+        ...SCHEMA,
+        models: [...SCHEMA.models, { ...SCHEMA.models[0]!, id: "other_widget" }],
+      },
+      pending: [],
+      fieldOverrides: { label: { validate } },
+      sinks: { onStage: vi.fn(), onRevert: vi.fn(), onPaste },
+    });
+
+    const expectRejectedPaste = async () => {
+      await waitFor(() => expect(cell("w-1", "label")).toHaveTextContent("Alpha"));
+      act(() => grid.api().setFocusedCell(0, "label"));
+      expect(pasteInto(cell("w-1", "label"), "Reserved")).toBe(false);
+      expect(validate).toHaveBeenCalledExactlyOnceWith(
+        text("Reserved"),
+        expect.objectContaining({ fieldId: "label" }),
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent("Paste row 1: Reserved label.");
+      expect(onPaste).not.toHaveBeenCalled();
+    };
+
+    await expectRejectedPaste();
+    validate.mockClear();
+    grid.setModelId("other_widget");
+    await expectRejectedPaste();
+  });
+
+  it("treats a parser's blank text as a clear before validating required paste destinations", async () => {
+    const onPaste = vi.fn(() => ({ ok: true as const }));
+    const grid = mount({
+      rows: [...ROWS, { ...ROWS[0], record_id: "w-3", values: { name: text("East") } }],
+      pending: [],
+      fieldOverrides: { name: { parsePaste: text } },
+      sinks: { onStage: vi.fn(), onRevert: vi.fn(), onPaste },
+    });
+    await waitFor(() => expect(cell("w-3", "name")).toHaveTextContent("East"));
+    act(() => grid.api().setFocusedCell(0, "name"));
+
+    expect(pasteInto(cell("w-1", "name"), "West\n   \nEast")).toBe(false);
+    expect(onPaste).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Paste row 2: This field can't be cleared.",
+    );
+  });
+
+  it.each([
+    { fieldId: "label", label: "Label", draft: text("typed"), pasted: text("Pasted") },
+    {
+      fieldId: "quantity",
+      label: "Quantity",
+      draft: { type: "number" as const, value: "23" },
+      pasted: { type: "number" as const, value: "42" },
+    },
+  ])(
+    "commits ordinary blur and keeps accepted paste as the sole handoff for $label",
+    async ({ fieldId, label, draft, pasted }) => {
+      const onStage = vi.fn();
+      const onPaste = vi
+        .fn<NonNullable<HostStaging["onPaste"]>>()
+        .mockReturnValueOnce({ ok: false, message: "Paste refused." })
+        .mockReturnValue({ ok: true });
+      const grid = mount({ pending: [], sinks: { onStage, onRevert: vi.fn(), onPaste } });
+      const user = userEvent.setup();
+      await waitFor(() => expect(cell("w-1", fieldId)).toBeInTheDocument());
+
+      async function openWithDraft() {
+        act(() => {
+          grid.api().setFocusedCell(0, fieldId);
+          grid.api().startEditingCell({ rowIndex: 0, colKey: fieldId });
+        });
+        const editor = await screen.findByRole("textbox", { name: label });
+        await user.clear(editor);
+        await user.type(editor, draft.value);
+        return editor;
+      }
+
+      let editor = await openWithDraft();
+      expect(pasteInto(editor, pasted.value)).toBe(false);
+      expect(editor).toHaveValue(draft.value);
+      expect(onStage).not.toHaveBeenCalled();
+      fireEvent.blur(editor);
+      expect(onStage).toHaveBeenCalledExactlyOnceWith({ rowKey: "w-1", fieldId, value: draft });
+
+      onStage.mockClear();
+      onPaste.mockClear();
+      editor = await openWithDraft();
+      expect(pasteInto(editor, pasted.value)).toBe(false);
+      expect(onPaste).toHaveBeenCalledExactlyOnceWith([{ rowKey: "w-1", fieldId, value: pasted }]);
+      expect(onStage).not.toHaveBeenCalled();
+      expect(editor).not.toBeInTheDocument();
+    },
+  );
+
+  it("pastes a parsed column as one versioned host batch", async () => {
+    const onPaste = vi.fn(() => ({ ok: true as const }));
+    const onStage = vi.fn();
+    const grid = mount({
+      rows: [
+        { ...ROWS[0], version_id: "north-v2" },
+        { ...ROWS[1], version_id: "south-v1" },
+      ],
+      pending: [
+        {
+          rowKey: "w-1",
+          fieldId: "name",
+          value: text("West"),
+          prior: text("North"),
+          baseVersion: "north-v1",
+        },
+      ],
+      sinks: { onStage, onRevert: vi.fn(), onPaste },
+      fieldOverrides: {
+        label: {
+          parsePaste(value, { row }) {
+            const name = row.values.name;
+            return name?.type === "text" ? text(`${name.value} ${value.trim()}`) : undefined;
+          },
+        },
+      },
+    });
+    await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument());
+    act(() => grid.api().setFocusedCell(0, "label"));
+
+    expect(pasteInto(cell("w-1", "label"), " 1\r\n2\r\n")).toBe(false);
+    expect(onPaste).toHaveBeenCalledExactlyOnceWith([
+      { rowKey: "w-1", fieldId: "label", value: text("West 1"), baseVersion: "north-v1" },
+      { rowKey: "w-2", fieldId: "label", value: text("South 2"), baseVersion: "south-v1" },
+    ]);
+    expect(onStage).not.toHaveBeenCalled();
+    expect(cell("w-1", "label")).toHaveTextContent("Alpha");
+  });
+
+  it.each([
+    ["two columns", "First\tSecond", "Paste one plain-text column."],
+    ["overflow", "First\nSecond\nThird", "Paste row 3: There is no displayed destination row."],
+    ["a locked row", "First\nSecond", "Paste row 2: This cell is read-only."],
+    [
+      "a rejected parser value",
+      "First\nInvalid",
+      "Paste row 2: Enter a valid value for this column.",
+    ],
+  ])("rejects %s before any host stage", async (kind, content, message) => {
+    const onPaste = vi.fn(() => ({ ok: true as const }));
+    const onStage = vi.fn();
+    const grid = mount({
+      pending: [{ rowKey: "w-1", fieldId: "label", value: text("Delta"), prior: text("Alpha") }],
+      sinks: { onStage, onRevert: vi.fn(), onPaste },
+      rowReadOnly: (rowKey) => kind === "a locked row" && rowKey === "w-2",
+      fieldOverrides: {
+        label: { parsePaste: (value) => (value === "Invalid" ? undefined : text(value)) },
+      },
+    });
+    await waitFor(() => expect(cell("w-1", "label")).toHaveTextContent("Delta"));
+    act(() => grid.api().setFocusedCell(0, "label"));
+
+    expect(pasteInto(cell("w-1", "label"), content)).toBe(false);
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(onPaste).not.toHaveBeenCalled();
+    expect(onStage).not.toHaveBeenCalled();
+    expect(cell("w-1", "label")).toHaveTextContent("Delta");
+  });
+
+  it("leaves paste alone when the host has not opted in", async () => {
+    const onStage = vi.fn();
+    const grid = mount({ pending: [], sinks: { onStage, onRevert: vi.fn() } });
+    await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument());
+    act(() => grid.api().setFocusedCell(0, "label"));
+
+    expect(pasteInto(cell("w-1", "label"), "First\nSecond")).toBe(true);
+    expect(onStage).not.toHaveBeenCalled();
+  });
+
+  it("requires a paste parser for a relation even when the entry would clear it", async () => {
+    const onPaste = vi.fn(() => ({ ok: true as const }));
+    const grid = mount({ pending: [], sinks: { onStage: vi.fn(), onRevert: vi.fn(), onPaste } });
+    await waitFor(() => expect(screen.getByText("North")).toBeInTheDocument());
+    act(() => grid.api().setFocusedCell(0, "owner"));
+
+    expect(pasteInto(cell("w-1", "owner"), "\n")).toBe(false);
+    expect(screen.getByRole("alert")).toHaveTextContent("Paste row 1: Enter a valid value");
+    expect(onPaste).not.toHaveBeenCalled();
+  });
+
   it("hands a cell edit to the host and buffers nothing itself", async () => {
     const sinks = { onStage: vi.fn(), onRevert: vi.fn() };
     const grid = mount({ pending: [], sinks });

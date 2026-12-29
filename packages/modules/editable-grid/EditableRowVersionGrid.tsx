@@ -45,6 +45,18 @@ export const EDITABLE_CELL_CLASS_RULES: ColDef<VisibleRecord>["cellClassRules"] 
 
 const HIGHLIGHTED_COL_DEF = { ...DEFAULT_COL_DEF, cellClassRules: EDITABLE_CELL_CLASS_RULES };
 
+function suppressNativeGridPaste() {
+  return null;
+}
+
+export function GridPasteFeedback({ message }: { message?: string | null }) {
+  return message ? (
+    <div className="arrusted-grid-paste-error" role="alert">
+      {message}
+    </div>
+  ) : null;
+}
+
 // Leave auto-group column undefined so AG Grid's default renderer preserves
 // source-column valueFormatters. Count styling lives in header-chrome.css.
 
@@ -91,7 +103,12 @@ export function EditableRowVersionGrid(props: EditableRowVersionGridSurfaceProps
   }, [props.columnDefs]);
 
   return (
-    <div data-grid="editable-row-version" data-grid-mode={props.mode} className="h-full w-full">
+    <div
+      data-grid="editable-row-version"
+      data-grid-mode={props.mode}
+      className={props.onColumnPaste ? "arrusted-grid-paste h-full w-full" : "h-full w-full"}
+      onPasteCapture={props.onColumnPaste}
+    >
       <AgGridReact<VisibleRecord | MetaRowMarker>
         theme={isEditMode ? AgGridTheme : AgGridReadTheme}
         rowData={props.rows}
@@ -102,6 +119,8 @@ export function EditableRowVersionGrid(props: EditableRowVersionGridSurfaceProps
         stopEditingWhenCellsLoseFocus={!props.trackActiveEdit}
         onCellEditingStarted={props.onCellEditingChanged}
         onCellEditingStopped={props.onCellEditingChanged}
+        suppressClipboardPaste={props.onColumnPaste !== undefined}
+        processDataFromClipboard={props.onColumnPaste ? suppressNativeGridPaste : undefined}
         animateRows={false}
         // Pivot controls stay hidden until the page wires pivot data.
         sideBar={{
@@ -154,6 +173,7 @@ export function EditableRowVersionGrid(props: EditableRowVersionGridSurfaceProps
             : undefined
         }
       />
+      <GridPasteFeedback message={props.columnPasteError} />
     </div>
   );
 }

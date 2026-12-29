@@ -29,3 +29,21 @@
   border: none !important;
   background: transparent !important;
 }
+
+.arrusted-grid-paste {
+  position: relative;
+}
+
+.arrusted-grid-paste-error {
+  position: absolute;
+  z-index: 1;
+  bottom: var(--space-2);
+  left: var(--space-2);
+  right: var(--space-2);
+  width: fit-content;
+  padding: var(--space-2);
+  background: var(--color-bg-surface);
+  color: var(--color-status-danger);
+  box-shadow: var(--shadow-raised);
+  pointer-events: none;
+}

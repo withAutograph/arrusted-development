@@ -56,13 +56,19 @@ import { extractAppliedChangeSetId } from "./apply-result";
 import type { EditorDraft, EditorDraftTracker } from "./cell-editors/active-draft";
 import { useEditBuffer, type EditBufferState } from "./hooks/useEditBuffer";
 import { makeDiffCellRenderer } from "./diff-cell-renderer";
-import { buildSchemaColumnDefs, type BuildSchemaColumnsOptions } from "./schema-columns";
+import {
+  buildSchemaColumnDefs,
+  parseColumnPasteValue,
+  type BuildSchemaColumnsOptions,
+} from "./schema-columns";
+import { columnPasteAnchor } from "./column-paste";
 import { isMetaRow } from "./row-meta-model";
 import type { ChangeTypeOption, MetaRowMarker } from "./row-meta-row";
 import { entriesToWrites, partitionEntriesForSave } from "./save-partitioning";
 import { EDITABLE_GRID_TEMP_ROW_KEY_PREFIX, isEditableGridTempRowKey } from "./temp-row-key";
 import type {
   ActiveGridEdit,
+  HostCellEdit,
   HostStagedCell,
   HostStaging,
   EditableGridController,
@@ -225,6 +231,21 @@ function useEditableRowVersionGridCore(
   } = host ?? localBuffer;
   const hosted = host !== null;
   const trackActiveEdit = hosted && hostStaging?.trackActiveEdit === true;
+  const pasteEnabled = hostStaging?.onPaste !== undefined;
+  const [columnPasteError, setColumnPasteError] = useState<string | null>(null);
+  // A rejection describes one paste. Dismiss it on the next interaction,
+  // including a toolbar action outside the grid.
+  useEffect(() => {
+    if (!columnPasteError) return;
+    const dismiss = () => setColumnPasteError(null);
+    document.addEventListener("keydown", dismiss, true);
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => {
+      document.removeEventListener("keydown", dismiss, true);
+      document.removeEventListener("pointerdown", dismiss, true);
+    };
+  }, [columnPasteError]);
+
   // Under host staging the pending set and rows change while a cell editor
   // may be open (an agent stages another row). Rebuilding the columns would
   // close that editor, so the column callbacks read the host's latest pending
@@ -448,11 +469,9 @@ function useEditableRowVersionGridCore(
   );
 
   // Registry of per-field validators keyed by fieldId. Populated as a side
-  // effect of `fieldSetter` / `fieldSetterFromValue` factory calls (schema
-  // column construction invokes them, so the registry is repopulated on
-  // every render where the column config rebuilds — fields without an
-  // `options.validate` are explicitly cleared so a previous render's
-  // validator can't haunt the registry after the column drops it).
+  // effect of `fieldSetter` / `fieldSetterFromValue` factory calls. Each
+  // column build clears the registry before invoking the factories, so only
+  // validators for the current columns remain.
   //
   // Side-effect-during-render note: writing to `validatorsRef.current` from
   // inside the factory runs during React's render phase. Strict-mode double-
@@ -518,6 +537,11 @@ function useEditableRowVersionGridCore(
   type EditingCell = CellAddress & CapturedEditBase;
   const activeDraft = useRef<TrackedEditor | null>(null);
   const editingCellRef = useRef<EditingCell | null>(null);
+  const closingPastedCell = useRef<CellAddress | null>(null);
+  const isClosingPastedCell = useCallback((rowKey: string, fieldId: FieldId) => {
+    const closing = closingPastedCell.current;
+    return closing?.rowKey === rowKey && closing.fieldId === fieldId;
+  }, []);
   const editGeneration = useRef(0);
   const [displayedDraft, setDisplayedDraft] = useState<TrackedEditor | null>(null);
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
@@ -629,7 +653,6 @@ function useEditableRowVersionGridCore(
     setAtomicSubmitting(false);
     clear();
     setInvalidCells(EMPTY_INVALID_CELLS);
-    validatorsRef.current!.clear();
     setLastSaveOutcome(EMPTY_SAVE_OUTCOME);
     setActiveBulkFilter(null);
     setShowChangesOnly(false);
@@ -814,25 +837,133 @@ function useEditableRowVersionGridCore(
   );
 
   const stageHostCell = host?.stageCell;
+  const readEditingBase = useCallback(({ rowKey, fieldId }: CellAddress) => {
+    const active = activeDraft.current;
+    if (active?.draft.rowKey === rowKey && active.draft.fieldId === fieldId) return active;
+    const editing = editingCellRef.current;
+    return editing?.rowKey === rowKey && editing.fieldId === fieldId ? editing : undefined;
+  }, []);
   const setCellEdit = useCallback(
     (row: VisibleRecord, fieldId: FieldId, value: FieldValue | null) => {
       const addr = { rowKey: row.record_id, fieldId };
       if (stageHostCell) {
-        const active = activeDraft.current;
-        const editing = editingCellRef.current;
-        const captured =
-          active?.draft.rowKey === addr.rowKey && active.draft.fieldId === fieldId
-            ? active
-            : editing?.rowKey === addr.rowKey && editing.fieldId === fieldId
-              ? editing
-              : undefined;
-        stageHostCell(addr, value, captured);
+        stageHostCell(addr, value, readEditingBase(addr));
         return;
       }
       const meta = rowMetaForEdit(addr.rowKey, { sourceKind: "user", sourceRef: null });
       set(addr, value, "user", meta);
     },
-    [rowMetaForEdit, set, stageHostCell],
+    [readEditingBase, rowMetaForEdit, set, stageHostCell],
+  );
+
+  const stageHostPaste = host?.stagePaste;
+  const onColumnPaste = useCallback<
+    NonNullable<EditableRowVersionGridSurfaceProps["onColumnPaste"]>
+  >(
+    (event) => {
+      const api = gridApiRef.current;
+      if (!api || api.isDestroyed() || !stageHostPaste) return;
+      const anchor = columnPasteAnchor(event, api);
+      if (!anchor) return;
+      event.preventDefault();
+      event.stopPropagation();
+
+      const clipboard = event.clipboardData;
+      const text = clipboard.getData("text/plain").replace(/\r\n/gu, "\n");
+      if (!clipboard.types.includes("text/plain") || /[\t\r]/u.test(text)) {
+        setColumnPasteError("Paste one plain-text column.");
+        return;
+      }
+
+      const { column, rowIndex, rowPinned } = anchor.position;
+      const fieldId = column.getColId();
+      const field = columnSchema?.models
+        .find((candidate) => candidate.id === modelId)
+        ?.fields.find((candidate) => candidate.id === fieldId);
+      if (mode === "read" || !field || rowPinned) {
+        setColumnPasteError("Paste row 1: This cell is read-only.");
+        return;
+      }
+      if (submitting) {
+        setColumnPasteError("Wait for Save to finish before pasting.");
+        return;
+      }
+
+      const entries = text.replace(/\n$/u, "").split("\n");
+      const edits: PreparedHostCell[] = [];
+      const projectedRows: VisibleRecord[] = [];
+      const pending = readBuffer().entries();
+      const validate = validatorsRef.current?.get(fieldId);
+      for (const [offset, entry] of entries.entries()) {
+        const reject = (reason: string) =>
+          setColumnPasteError(`Paste row ${offset + 1}: ${reason}`);
+        const node = api.getDisplayedRowAtIndex(rowIndex + offset);
+        if (!node) return reject("There is no displayed destination row.");
+        const row = node.data;
+        if (!row || isMetaRow(row) || node.group || node.footer || !column.isCellEditable(node)) {
+          return reject("This cell is read-only.");
+        }
+        const addr = { rowKey: row.record_id, fieldId };
+        if (hostOutstanding?.(addr.rowKey, fieldId) !== undefined) {
+          return reject("Wait for the previous edit to finish staging.");
+        }
+        try {
+          const projected = rowWithPendingValues(row, pending, {});
+          const value = parseColumnPasteValue(entry, field, fieldOverrides?.[fieldId], projected);
+          if (value === undefined) return reject("Enter a valid value for this column.");
+          if (value === null && field.required) return reject(REQUIRED_CLEAR_MESSAGE);
+          const updated = rowWithPendingValues(row, pending, { [fieldId]: value });
+          const result = validate?.(value, { row: updated, fieldId });
+          if (result && !result.ok) return reject(result.message);
+          edits.push({
+            addr,
+            value,
+            captured: anchor.editing && offset === 0 ? readEditingBase(addr) : undefined,
+          });
+          projectedRows.push(updated);
+        } catch {
+          return reject("The value could not be validated.");
+        }
+      }
+
+      const result = stageHostPaste(edits);
+      if (!result.ok) {
+        setColumnPasteError(result.message);
+        return;
+      }
+      const pastedEditor = anchor.editing ? edits[0]?.addr : undefined;
+      if (pastedEditor) {
+        // AG Grid restores focus during stopEditing. That blur can try to
+        // stage the editor's old value after the host accepted the paste.
+        closingPastedCell.current = pastedEditor;
+        try {
+          closeActiveEdit();
+        } finally {
+          closingPastedCell.current = null;
+        }
+      }
+      setColumnPasteError(null);
+      setInvalidCells((current) => {
+        if (!edits.some(({ addr }) => current.has(hostCellKey(addr)))) return current;
+        const next = new Map(current);
+        for (const { addr } of edits) next.delete(hostCellKey(addr));
+        return next;
+      });
+      for (const row of projectedRows) reevaluateRowSiblings(row, fieldId);
+    },
+    [
+      closeActiveEdit,
+      columnSchema,
+      fieldOverrides,
+      hostOutstanding,
+      mode,
+      modelId,
+      readBuffer,
+      readEditingBase,
+      reevaluateRowSiblings,
+      stageHostPaste,
+      submitting,
+    ],
   );
 
   const fieldSetterFromValue = useCallback(
@@ -851,6 +982,7 @@ function useEditableRowVersionGridCore(
           return false;
         }
         if (!params.data) return false;
+        if (isClosingPastedCell(params.data.record_id, fieldId)) return false;
         if (rowReadOnlyRef.current?.(params.data.record_id) === true) return false;
         const supplied = params.newValue as FieldValue | null | undefined;
         // Emptying an already-empty cell is a no-op (checked first, so a
@@ -931,6 +1063,7 @@ function useEditableRowVersionGridCore(
       getProjectedValue,
       hosted,
       hostOutstanding,
+      isClosingPastedCell,
       mode,
       reevaluateRowSiblings,
       refreshCellsFor,
@@ -955,6 +1088,7 @@ function useEditableRowVersionGridCore(
           return false;
         }
         if (!params.data) return false;
+        if (isClosingPastedCell(params.data.record_id, fieldId)) return false;
         if (rowReadOnlyRef.current?.(params.data.record_id) === true) return false;
         const prior = getProjectedValue(params.data.record_id, fieldId);
         // Emptying a cell (Delete key, a picker's Clear, or an editor
@@ -1025,6 +1159,7 @@ function useEditableRowVersionGridCore(
       getProjectedValue,
       hosted,
       hostOutstanding,
+      isClosingPastedCell,
       mode,
       reevaluateRowSiblings,
       refreshCellsFor,
@@ -1368,6 +1503,7 @@ function useEditableRowVersionGridCore(
 
   const readOnlyRows = rowReadOnly !== undefined;
   const columnDefs = useMemo(() => {
+    validatorsRef.current!.clear();
     const built = columnSchema
       ? buildSchemaColumnDefs(ctx, columnSchema, model, schemaBuildOptions)
       : EMPTY_COLUMN_DEFS;
@@ -2072,6 +2208,8 @@ function useEditableRowVersionGridCore(
       mode,
       trackActiveEdit,
       onCellEditingChanged: hosted ? syncEditingCell : undefined,
+      onColumnPaste: pasteEnabled ? onColumnPaste : undefined,
+      columnPasteError: pasteEnabled ? columnPasteError : undefined,
       isFullWidthRow: isFullWidthRowCallback,
       fullWidthCellRendererParams,
       externalFilterPresent: mode === "read" ? false : externalFilterPresent,
@@ -2310,9 +2448,18 @@ function hostPendingSignature(pending: ReadonlyArray<HostStagedCell>): string {
 // observation even if a later refresh supplies one before the editor commits.
 type CapturedEditBase = { baseVersion: RecordId | undefined };
 
+type PreparedHostCell = {
+  addr: CellAddress;
+  value: PendingFieldValue;
+  captured?: CapturedEditBase;
+};
+
 type HostStagingBuffer = EditBufferState & {
   readBaseVersion: (rowKey: string, currentVersion: RecordId | undefined) => RecordId | undefined;
   stageCell: (addr: CellAddress, value: PendingFieldValue, captured?: CapturedEditBase) => void;
+  stagePaste: (
+    edits: readonly PreparedHostCell[],
+  ) => ReturnType<NonNullable<HostStaging["onPaste"]>>;
   // The value the host recorded before staging this cell; `undefined` when
   // the cell is not staged. Both getters read the latest pending set.
   prior: (rowKey: string, fieldId: FieldId) => FieldValue | null | undefined;
@@ -2426,21 +2573,25 @@ function useHostStagingBuffer(
     return currentVersion;
   }, []);
 
+  const resolveEdit = useCallback(
+    ({ addr, value, captured }: PreparedHostCell): HostCellEdit => {
+      const baseVersion = captured
+        ? captured.baseVersion
+        : readBaseVersion(addr.rowKey, rowsByKeyRef.current.get(addr.rowKey)?.version_id);
+      return { ...addr, value, ...(baseVersion === undefined ? {} : { baseVersion }) };
+    },
+    [readBaseVersion, rowsByKeyRef],
+  );
+
   const stageCell = useCallback(
     (addr: CellAddress, value: PendingFieldValue, captured?: CapturedEditBase) => {
       stageGeneration.current += 1;
       const key = hostCellKey(addr);
-      const baseVersion = captured
-        ? captured.baseVersion
-        : readBaseVersion(addr.rowKey, rowsByKeyRef.current.get(addr.rowKey)?.version_id);
-      const version = baseVersion === undefined ? {} : { baseVersion };
-      const outstanding = { rowKey: addr.rowKey, value, ...version };
-      outstandingRef.current.set(key, outstanding);
+      const edit = resolveEdit({ addr, value, captured });
+      outstandingRef.current.set(key, edit);
       let staged: Promise<boolean>;
       try {
-        staged = Promise.resolve(
-          callbacksRef.current?.onStage({ ...addr, value, ...version }),
-        ).then(
+        staged = Promise.resolve(callbacksRef.current?.onStage(edit)).then(
           () => true,
           () => false,
         );
@@ -2451,12 +2602,25 @@ function useHostStagingBuffer(
       // Settled: the host's pending set (or its refusal) speaks for the cell again.
       void staged.then(() => {
         stagesRef.current.delete(staged);
-        if (outstandingRef.current.get(key) !== outstanding) return;
+        if (outstandingRef.current.get(key) !== edit) return;
         outstandingRef.current.delete(key);
         setSettled((count) => count + 1);
       });
     },
-    [readBaseVersion, rowsByKeyRef],
+    [resolveEdit],
+  );
+  const stagePaste = useCallback(
+    (edits: readonly PreparedHostCell[]) => {
+      try {
+        const result = callbacksRef.current?.onPaste?.(edits.map(resolveEdit));
+        if (result?.ok === true) stageGeneration.current += 1;
+        if (result?.ok === true || result?.ok === false) return result;
+      } catch {
+        // The host can decline a batch without staging any edits.
+      }
+      return { ok: false as const, message: "The host could not stage this paste." };
+    },
+    [resolveEdit],
   );
   const set = useCallback(
     (addr: CellAddress, value: PendingFieldValue) => stageCell(addr, value),
@@ -2497,6 +2661,7 @@ function useHostStagingBuffer(
     buffer: derived.buffer,
     readBaseVersion,
     stageCell,
+    stagePaste,
     prior,
     source,
     settling,

@@ -36,6 +36,7 @@ import { serializeRecordKey } from "@engines/field-value-adapter/index";
 import { formatIsoDateLong, formatMoneyRatePeriod } from "@engines/format/index";
 import type { Field, FieldValue, Model, RecordKey, Schema, VisibleRecord } from "@contracts";
 
+import { normalizeDecimalInput } from "../../design-systems/core/components/editors/decimal";
 import { agGridLeafEditor, type LeafEditorKind } from "./cell-editors";
 import { isEditableGridField } from "./field-capabilities";
 // Type-only circular import: `index.tsx` re-exports from this module, so we
@@ -137,6 +138,8 @@ type EditableSchemaFieldType = Extract<
 export type EditorDefaults = { currency?: string; period?: string };
 export type FieldOverride = {
   validate?: FieldValidator;
+  /** Parse a host column-paste entry. Null clears, and undefined rejects the batch. */
+  parsePaste?: (text: string, context: { row: VisibleRecord }) => FieldValue | null | undefined;
   editorDefaults?: (row: VisibleRecord) => EditorDefaults | undefined;
   formatValue?: (value: unknown, fieldValue: FieldValue | null | undefined) => string;
   relationOptions?: ReadonlyArray<RelationOption>;
@@ -459,19 +462,8 @@ export function buildSchemaColumnDef(
         const value: unknown = params.newValue;
         if (value == null || typeof value === "boolean") return setBoolean(params);
         if (typeof value !== "string") return false;
-        // Clipboard values arrive as text and must not use JavaScript truthiness.
-        switch (value.trim().toLowerCase()) {
-          case "true":
-          case "yes":
-            return setBoolean({ ...params, newValue: true });
-          case "false":
-          case "no":
-            return setBoolean({ ...params, newValue: false });
-          case "":
-            return setBoolean({ ...params, newValue: null });
-          default:
-            return false;
-        }
+        const parsed = parsePastedBoolean(value);
+        return parsed !== undefined && setBoolean({ ...params, newValue: parsed });
       },
       cellClassRules: { ...ctx.dirtyCellClassRules, ...ctx.invalidCellClassRules },
       cellRenderer,
@@ -802,6 +794,63 @@ function pastedDatetime(text: string): FieldValue | null {
 function pastedTextList(text: string): FieldValue | null {
   const items = splitTextListText(text);
   return items.length === 0 ? null : { type: "text_list", value: items };
+}
+
+function parsePastedBoolean(text: string): boolean | null | undefined {
+  switch (text.trim().toLowerCase()) {
+    case "true":
+    case "yes":
+      return true;
+    case "false":
+    case "no":
+      return false;
+    case "":
+      return null;
+    default:
+      return undefined;
+  }
+}
+
+/** Parse a clipboard entry without calling a grid setter or staging an edit. */
+export function parseColumnPasteValue(
+  text: string,
+  field: Field,
+  override: FieldOverride | undefined,
+  row: VisibleRecord,
+): FieldValue | null | undefined {
+  const value = override?.parsePaste
+    ? override.parsePaste(text, { row })
+    : parseDefaultPasteValue(text, field.type);
+  if (value == null) return value;
+  const type = field.type === "iso_country" || field.type === "iso_currency" ? "text" : field.type;
+  if (value.type !== type) return undefined;
+  if (value.type === "text" && value.value.trim() === "") return null;
+  if (
+    value.type === "text" &&
+    override?.valueOptions &&
+    !override.valueOptions.includes(value.value)
+  ) {
+    return undefined;
+  }
+  return value;
+}
+
+function parseDefaultPasteValue(text: string, type: Field["type"]): FieldValue | null | undefined {
+  if (type !== "text" && type !== "number" && type !== "bool") return undefined;
+  const trimmed = text.trim();
+  if (trimmed === "") return null;
+  switch (type) {
+    case "text":
+      return { type, value: text };
+    case "number": {
+      const number = normalizeDecimalInput(trimmed);
+      return number === null ? undefined : { type, value: number };
+    }
+    case "bool": {
+      const boolean = parsePastedBoolean(trimmed);
+      return typeof boolean === "boolean" ? { type, value: boolean } : undefined;
+    }
+  }
 }
 
 const DATETIME_INVALID_MESSAGE = "Enter a date and time, like 2026-05-04 14:30 (UTC)";
