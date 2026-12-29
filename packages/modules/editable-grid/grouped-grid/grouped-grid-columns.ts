@@ -133,7 +133,7 @@ export const GROUPED_GRID_NUMBER_CELL_CLASS = "grouped-grid-number";
 export const GROUPED_GRID_EMPTY_CELL_CLASS = "grouped-grid-empty";
 
 export function buildGroupedGridColumnDefs(
-  spec: Pick<GroupedGridSpec, "columns" | "rows" | "groupBy">,
+  spec: Pick<GroupedGridSpec, "columns" | "rows" | "groupBy" | "pivotBy">,
   locale = "en-US",
 ): ColDef<GroupedGridRow>[] {
   const groupIndex = new Map(spec.groupBy.map((id, index) => [id, index]));
@@ -146,6 +146,7 @@ export function buildGroupedGridColumnDefs(
     const def: ColDef<GroupedGridRow> = {
       colId: column.id,
       field: column.id,
+      ...(column.id === spec.pivotBy ? { pivot: true } : {}),
       headerName: groupedGridHeaderName(column),
       ...(column.format === "text" ? { cellDataType: false } : {}),
       valueFormatter: (params: ValueFormatterParams<GroupedGridRow>) => {

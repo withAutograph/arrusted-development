@@ -46,6 +46,22 @@ describe("validateGroupedGridSpec", () => {
     expect("label" in spec).toBe(false);
   });
 
+  it("allows a pivot only on a separate dimension with a measure", () => {
+    const spec = { ...baseSpec(), groupBy: ["region"], pivotBy: "group" };
+    const validated = validateGroupedGridSpec(spec);
+    expect(validated.pivotBy).toBe("group");
+    for (const pivotBy of ["missing", "region", "amount", null]) {
+      expect(() => validateGroupedGridSpec({ ...spec, pivotBy })).toThrow(/pivotBy/);
+    }
+    expect(() =>
+      validateGroupedGridSpec({
+        ...spec,
+        columns: validated.columns.slice(0, 2),
+        rows: [],
+      }),
+    ).toThrow(/aggregate/);
+  });
+
   it("rejects a groupBy id that names no column", () => {
     expect(() => validateGroupedGridSpec({ ...baseSpec(), groupBy: ["region", "team"] })).toThrow(
       /unknown column "team"/,

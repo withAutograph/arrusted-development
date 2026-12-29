@@ -28,7 +28,11 @@ import {
   countTopLevelGroups,
   GROUPED_GRID_EMPTY_VALUE,
 } from "./grouped-grid-columns";
-import type { GroupedGridRow, GroupedGridSpec } from "./grouped-grid.validation";
+import {
+  checkPivotColumn,
+  type GroupedGridRow,
+  type GroupedGridSpec,
+} from "./grouped-grid.validation";
 
 import "../header-chrome.css";
 import "./grouped-grid.css";
@@ -66,6 +70,7 @@ export function GroupedGrid(props: GroupedGridProps) {
     columns,
     rows,
     groupBy,
+    pivotBy,
     groupColumnLabel,
     defaultExpanded = 1,
     showGrandTotal = false,
@@ -79,10 +84,10 @@ export function GroupedGrid(props: GroupedGridProps) {
   const gridId = useId();
   const apiRef = useRef<GridApi<GroupedGridRow> | null>(null);
 
-  const columnDefs = useMemo(
-    () => buildGroupedGridColumnDefs({ columns, rows, groupBy }),
-    [columns, rows, groupBy],
-  );
+  const columnDefs = useMemo(() => {
+    if (pivotBy !== undefined) checkPivotColumn(columns, groupBy, pivotBy);
+    return buildGroupedGridColumnDefs({ columns, rows, groupBy, pivotBy });
+  }, [columns, rows, groupBy, pivotBy]);
   const autoGroupColumnDef = useMemo<ColDef<GroupedGridRow>>(() => {
     const base = buildGroupedGridAutoGroupColumnDef({ columns, groupBy, groupColumnLabel });
     return {
@@ -92,7 +97,10 @@ export function GroupedGrid(props: GroupedGridProps) {
   }, [columns, groupBy, groupColumnLabel]);
 
   const groupLabels = groupBy.map((id) => columns.find((column) => column.id === id)?.label ?? id);
-  const accessibleName = label ?? `Rows grouped by ${groupLabels.join(", then ")}`;
+  const pivotLabel = columns.find((column) => column.id === pivotBy)?.label;
+  const accessibleName =
+    label ??
+    `Rows grouped by ${groupLabels.join(", then ")}${pivotLabel ? ", pivoted by " + pivotLabel : ""}`;
 
   const onGridReady = useCallback((event: GridReadyEvent<GroupedGridRow>) => {
     apiRef.current = event.api;
@@ -129,29 +137,36 @@ export function GroupedGrid(props: GroupedGridProps) {
       <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)]">
         <p className="m-0 text-[length:var(--text-control-sm)] text-[var(--color-text-secondary)] tabular-nums">
           {formatCount(rows.length, "row")} in {formatCount(groupCount, "group")}
+          {pivotLabel && ` · Pivoted by ${pivotLabel}`}
         </p>
         <div className="flex flex-wrap items-center gap-[var(--space-2)]">
           {actions}
-          <Button
-            size="sm"
-            leading={<ChevronDown aria-hidden="true" />}
-            onClick={expandAll}
-            aria-controls={gridId}
-          >
-            Expand all
-          </Button>
-          <Button
-            size="sm"
-            leading={<ChevronRight aria-hidden="true" />}
-            onClick={collapseAll}
-            aria-controls={gridId}
-          >
-            Collapse all
-          </Button>
+          {(pivotBy === undefined || groupBy.length > 1) && (
+            <>
+              <Button
+                size="sm"
+                leading={<ChevronDown aria-hidden="true" />}
+                onClick={expandAll}
+                aria-controls={gridId}
+              >
+                Expand all
+              </Button>
+              <Button
+                size="sm"
+                leading={<ChevronRight aria-hidden="true" />}
+                onClick={collapseAll}
+                aria-controls={gridId}
+              >
+                Collapse all
+              </Button>
+            </>
+          )}
         </div>
       </div>
       <div id={gridId} className="min-w-0" style={height ? { height } : undefined}>
         <AgGridReact<GroupedGridRow>
+          key={pivotBy}
+          pivotMode={pivotBy !== undefined}
           theme={GroupedGridTheme}
           rowData={rows}
           columnDefs={columnDefs}
