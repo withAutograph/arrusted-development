@@ -137,14 +137,16 @@ export function buildGroupedGridColumnDefs(
   locale = "en-US",
 ): ColDef<GroupedGridRow>[] {
   const groupIndex = new Map(spec.groupBy.map((id, index) => [id, index]));
-  return spec.columns.map((column) => {
+  return spec.columns.map((column, index) => {
     const format = createGroupedGridFormatter(column, spec.rows, locale);
     const numeric = isNumericGroupedGridFormat(column.format);
     const rowGroupIndex = groupIndex.get(column.id);
     const grouped = rowGroupIndex !== undefined;
 
     const def: ColDef<GroupedGridRow> = {
-      colId: column.id,
+      // AG Grid joins pivot keys and measure IDs with "_". Use a distinct,
+      // delimiter-free suffix so US + net_sales cannot collide with US_net + sales.
+      colId: spec.pivotBy && column.aggregate ? `measure:${index}` : column.id,
       field: column.id,
       ...(column.id === spec.pivotBy ? { pivot: true } : {}),
       headerName: groupedGridHeaderName(column),

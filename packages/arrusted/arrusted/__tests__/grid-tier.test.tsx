@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { resetGridBootstrapForTesting } from "../../../modules/editable-grid/grid-state";
 import { bootstrapAdvancedGrid, GroupedGrid, type GroupedGridProps } from "../src/ui/grid-advanced";
@@ -123,5 +123,42 @@ describe("arrusted/ui analytics tier enforcement", () => {
 
     const { container } = render(<GroupedGrid {...groupedProps} />);
     expect(container.querySelector('[data-grid="grouped"]')).not.toBeNull();
+  });
+});
+
+test("pivots keep separate measures, empty intersections and grand totals", async () => {
+  bootstrapAdvancedGrid({ allowMissingLicense: true });
+  // US + net_sales and US_net + sales collide if keys are joined with underscores.
+  const { container } = render(
+    <GroupedGrid
+      columns={[
+        { id: "region", label: "Region", format: "text" },
+        { id: "channel", label: "Channel", format: "text" },
+        { id: "net_sales", label: "Net", format: "number", aggregate: "sum" },
+        { id: "sales", label: "Gross", format: "number", aggregate: "sum" },
+      ]}
+      rows={[
+        { region: "North", channel: "US", net_sales: 8, sales: 10 },
+        { region: "North", channel: "US", net_sales: 12, sales: 15 },
+        { region: "North", channel: "US_net", net_sales: 2, sales: 3 },
+        { region: "South", channel: "US_net", net_sales: 4, sales: 6 },
+      ]}
+      groupBy={["region"]}
+      pivotBy="channel"
+      showGrandTotal
+    />,
+  );
+  await waitFor(() => {
+    const values = Array.from(
+      container.querySelectorAll(
+        ".ag-center-cols-container .ag-row, .ag-sticky-bottom-container .ag-row",
+      ),
+      (row) => Array.from(row.querySelectorAll(".ag-cell"), (cell) => cell.textContent),
+    );
+    expect(values).toEqual([
+      ["20", "25", "2", "3"],
+      ["", "", "4", "6"],
+      ["20", "25", "6", "9"],
+    ]);
   });
 });
