@@ -103,9 +103,16 @@ async function checkToolbar(page) {
   await quantity.click();
   await input().fill("101");
   await assertActive("Bravo", "quantity", "101", false);
+  const quantityError = page
+    .getByRole("alert")
+    .filter({ hasText: "Quantity exceeds the row limit." });
+  await quantityError.waitFor({ state: "attached" });
+  assert.equal(await input().getAttribute("aria-invalid"), "true");
   await button("Raise limit").click();
   // The new row context makes the same typed value valid without another input event.
   await assertActive("Bravo", "quantity", "101", true);
+  assert.equal(await input().getAttribute("aria-invalid"), null);
+  assert.equal(await quantityError.count(), 0);
   await button("Save").click();
   await page.waitForFunction(
     () => document.querySelector('output[aria-label="Saves"]').textContent !== "[]",
@@ -117,6 +124,26 @@ async function checkToolbar(page) {
     [["Bravo", "quantity", { type: "number", value: "101" }]],
   );
   assert.equal(await status("Stages").textContent(), "2");
+  assert.equal(await input().count(), 0);
+
+  await quantity.click();
+  await input().fill("108");
+  await assertActive("Bravo", "quantity", "108", true);
+  await button("Lower limit").click();
+  await assertActive("Bravo", "quantity", "108", false);
+  assert.equal(await input().getAttribute("aria-invalid"), "true");
+  await quantityError.waitFor({ state: "attached" });
+  await input().press("Enter");
+  assert.equal(await input().inputValue(), "108");
+  assert.equal(await status("Stages").textContent(), "2");
+
+  await button("Raise limit").click();
+  await assertActive("Bravo", "quantity", "108", true);
+  assert.equal(await input().getAttribute("aria-invalid"), null);
+  assert.equal(await quantityError.count(), 0);
+  await input().press("Enter");
+  await quantity.locator('button[aria-label="Revert"]').waitFor({ state: "attached" });
+  assert.match(await quantity.textContent(), /108/);
   assert.equal(await input().count(), 0);
 
   await quantity.click();
@@ -152,7 +179,7 @@ async function checkToolbar(page) {
   assert.equal((await quantity.textContent()).trim(), "10");
   await reserve.filter({ hasText: /^5$/ }).waitFor();
   assert.equal(await button("Save").isDisabled(), true);
-  assert.equal(await status("Stages").textContent(), "5");
+  assert.equal(await status("Stages").textContent(), "6");
 
   // Switch editor owners across rows and within the same row. Old cleanup
   // must leave both of the new editors' drafts attached.

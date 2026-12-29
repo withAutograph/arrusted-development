@@ -14,10 +14,14 @@ export type EditorDraft = {
 };
 
 export type EditorDraftTracker = {
-  start: (owner: object, draft: EditorDraft) => void;
+  start: (
+    owner: object,
+    draft: EditorDraft,
+    reportError: (error: string | undefined) => void,
+  ) => void;
   change: (owner: object, draft: EditorDraft) => void;
   end: (owner: object) => void;
-  validate: (draft: EditorDraft) => string | undefined;
+  hasError: (owner: object) => boolean;
 };
 
 export type TrackedDraftParams = { draftTracker?: EditorDraftTracker };
@@ -37,26 +41,24 @@ export function useTrackedDraft(
     type,
     editable: () => column.isCellEditable(node),
   });
-  const draft = useRef(initial.current);
-  const [displayed, setDisplayed] = useState(initial.current);
+  const [error, setError] = useState<string>();
 
   useLayoutEffect(() => {
     if (!draftTracker) return;
-    draftTracker.start(initial, draft.current);
+    draftTracker.start(initial, initial.current, setError);
     return () => draftTracker.end(initial);
   }, [draftTracker]);
 
   return {
-    error: draftTracker?.validate(displayed),
+    error,
     change(text: string) {
       if (!draftTracker) return;
-      draft.current = { ...initial.current, text, value: parse(text) };
-      setDisplayed(draft.current);
-      draftTracker.change(initial, draft.current);
+      const draft = { ...initial.current, text, value: parse(text) };
+      draftTracker.change(initial, draft);
       // Keep the candidate even when current row context rejects it. The
       // editor's isCancelAfterEnd checks the latest context at commit time.
-      onValueChange(draft.current.value);
+      onValueChange(draft.value);
     },
-    invalid: () => draftTracker?.validate(draft.current) !== undefined,
+    invalid: () => draftTracker?.hasError(initial) ?? false,
   };
 }

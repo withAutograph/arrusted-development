@@ -602,6 +602,7 @@ const gridCssFiles = [
   "dirty-glyph.css",
   "diff-cell.css",
   "invalid-cell.css",
+  "editable-cell.css",
   "cell-editor-mount.css",
   "row-meta-row.css",
   "header-chrome.css",

@@ -503,6 +503,7 @@ assert.equal(createLegacyCanvasPerson, createCanvasPerson);`,
       expect(styles).toContain("@layer utilities");
       expect(styles).toContain(".org-chart-canvas");
       expect(styles).toContain(".relation-graph-frame");
+      expect(styles).toContain(".ag-cell-editable-affordance");
       expect(styles).toContain("--color-bg-page");
       // @theme static guarantees every public token is emitted even if unused by dist/**/*.js,
       // and theme.css's --color-border is not overwritten by auth's @theme inline.

@@ -103,6 +103,16 @@ function HostToolbar() {
     );
   };
 
+  function adjustLimit(delta: number) {
+    setRows((current) =>
+      current.map((row) => {
+        if (row.record_id !== "Bravo") return row;
+        const limit = String(Number(row.values.limit?.value) + delta);
+        return { ...row, values: { ...row.values, limit: { type: "number", value: limit } } };
+      }),
+    );
+  }
+
   const { controller, surfaceProps } = useEditableRowVersionGridPreview({
     modelId: "stock",
     model: "stock",
@@ -152,19 +162,8 @@ function HostToolbar() {
       </button>
       <button onClick={() => setSingleClick((current) => !current)}>Switch click mode</button>
       <button onClick={() => setHighlight((current) => !current)}>Switch highlight</button>
-      <button
-        onClick={() =>
-          setRows((current) =>
-            current.map((row) =>
-              row.record_id === "Bravo"
-                ? { ...row, values: { ...row.values, limit: { type: "number", value: "110" } } }
-                : row,
-            ),
-          )
-        }
-      >
-        Raise limit
-      </button>
+      <button onClick={() => adjustLimit(10)}>Raise limit</button>
+      <button onClick={() => adjustLimit(-10)}>Lower limit</button>
       <button
         onClick={() => {
           if (stageHold.current) {

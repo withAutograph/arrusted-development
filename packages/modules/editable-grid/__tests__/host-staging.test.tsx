@@ -73,6 +73,7 @@ type Sinks = Pick<HostStaging, "onStage" | "onRevert">;
 function mount(options: {
   pending: HostStagedCell[];
   sinks: Sinks;
+  trackActiveEdit?: boolean;
   cellNote?: (rowKey: string, fieldId: string) => CellNote | undefined;
   rowReadOnly?: (rowKey: string) => boolean;
 }) {
@@ -97,7 +98,7 @@ function mount(options: {
       schema: SCHEMA,
       model: "widget",
       relationOptionsByModel: OPTIONS,
-      hostStaging: { pending, ...options.sinks },
+      hostStaging: { pending, ...options.sinks, trackActiveEdit: options.trackActiveEdit },
       cellNote,
       ...(options.rowReadOnly ? { rowReadOnly: options.rowReadOnly } : {}),
     });
@@ -149,6 +150,37 @@ describe("host-owned staging", () => {
     // edit rather than flicking back to the baseline while the host stages it.
     expect(grid.controller().dirtyCount).toBe(0);
     expect(cell("w-1", "label")).toHaveTextContent("Gamma");
+  });
+
+  it("stops Save when another cell stages while the first stage is pending", async () => {
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const onStage = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const grid = mount({
+      pending: [],
+      sinks: { onStage, onRevert: vi.fn() },
+      trackActiveEdit: true,
+    });
+    await waitFor(() => expect(screen.getByText("North")).toBeInTheDocument());
+
+    act(() => {
+      grid.api().getRowNode("w-1")!.setDataValue("label", "Gamma", "edit");
+    });
+    const save = grid.controller().commitActiveEdit();
+    act(() => {
+      grid.api().getRowNode("w-2")!.setDataValue("label", "Delta", "edit");
+    });
+    expect(onStage).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      first.resolve();
+      await expect(save).resolves.toBe(false);
+    });
+
+    const retry = grid.controller().commitActiveEdit();
+    await act(async () => {
+      second.resolve();
+      await expect(retry).resolves.toBe(true);
+    });
   });
 
   it("routes a picked link option to the host", async () => {

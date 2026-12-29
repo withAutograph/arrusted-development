@@ -508,9 +508,14 @@ function useEditableRowVersionGridCore(
   // One owner per mounted editor, including reopenings of the same cell.
   // Its cleanup cannot end a newer editor. The ref also keeps an event's
   // Save decision current even before React paints the next toolbar state.
-  const activeDraft = useRef<{ owner: object; draft: EditorDraft } | null>(null);
+  type TrackedEditor = {
+    owner: object;
+    draft: EditorDraft;
+    reportError: (error: string | undefined) => void;
+  };
+  const activeDraft = useRef<TrackedEditor | null>(null);
   const editGeneration = useRef(0);
-  const [displayedDraft, setDisplayedDraft] = useState<EditorDraft | null>(null);
+  const [displayedDraft, setDisplayedDraft] = useState<TrackedEditor | null>(null);
   const [editingCell, setEditingCell] = useState<CellAddress | null>(null);
   const syncEditingCell = useCallback(() => {
     const api = gridApiRef.current;
@@ -524,26 +529,33 @@ function useEditableRowVersionGridCore(
   const draftTracker = useMemo<EditorDraftTracker | undefined>(() => {
     if (!trackActiveEdit) return undefined;
     return {
-      start(owner, draft) {
+      start(owner, draft, reportError) {
         editGeneration.current += 1;
-        activeDraft.current = { owner, draft };
-        setDisplayedDraft(draft);
+        const editor = { owner, draft, reportError };
+        activeDraft.current = editor;
+        setDisplayedDraft(editor);
       },
       change(owner, draft) {
-        if (activeDraft.current?.owner !== owner) return;
-        activeDraft.current = { owner, draft };
-        setDisplayedDraft(draft);
+        const current = activeDraft.current;
+        if (current?.owner !== owner) return;
+        const editor = { ...current, draft };
+        activeDraft.current = editor;
+        setDisplayedDraft(editor);
       },
       end(owner) {
         if (activeDraft.current?.owner !== owner) return;
         activeDraft.current = null;
         setDisplayedDraft(null);
       },
-      validate: (draft) => validateDraftRef.current(draft),
+      hasError(owner) {
+        const current = activeDraft.current;
+        return current?.owner !== owner || validateDraftRef.current(current.draft) !== undefined;
+      },
     };
   }, [trackActiveEdit]);
 
   const pendingStages = host?.pendingStages;
+  const getStageGeneration = host?.getStageGeneration;
   const commitActiveEdit = useCallback(async () => {
     const api = gridApiRef.current;
     const active = activeDraft.current;
@@ -558,13 +570,17 @@ function useEditableRowVersionGridCore(
     }
     const generation = editGeneration.current;
     if (active) api?.stopEditing();
+    // Include the edit just committed above. A later stage can arrive without
+    // opening a tracked editor, and may settle before this snapshot does.
+    const stageGeneration = getStageGeneration?.();
     const staged = await Promise.all(pendingStages?.() ?? []);
     return (
       editGeneration.current === generation &&
+      getStageGeneration?.() === stageGeneration &&
       !(trackActiveEdit && api && !api.isDestroyed() && api.getEditingCells().length) &&
       staged.every(Boolean)
     );
-  }, [pendingStages, trackActiveEdit]);
+  }, [getStageGeneration, pendingStages, trackActiveEdit]);
 
   const closeActiveEdit = useCallback(() => {
     editGeneration.current += 1;
@@ -1871,15 +1887,25 @@ function useEditableRowVersionGridCore(
     [activeBulkFilter, pendingChangesByRow, showChangesOnly],
   );
 
+  const draftError =
+    trackActiveEdit && displayedDraft ? validateDraft(displayedDraft.draft) : undefined;
+  // Grid refreshes skip the open editor. Deliver the same validation used
+  // by the toolbar when host rows, pending edits, or editability change.
+  useLayoutEffect(() => {
+    if (displayedDraft && activeDraft.current === displayedDraft) {
+      displayedDraft.reportError(draftError);
+    }
+  }, [displayedDraft, draftError]);
+
   let activeEdit: ActiveGridEdit | null = null;
   if (trackActiveEdit && displayedDraft) {
-    const message = validateDraft(displayedDraft);
+    const { rowKey, fieldId, text } = displayedDraft.draft;
     activeEdit = {
-      rowKey: displayedDraft.rowKey,
-      fieldId: displayedDraft.fieldId,
-      draft: displayedDraft.text,
-      valid: message === undefined,
-      message,
+      rowKey,
+      fieldId,
+      draft: text,
+      valid: draftError === undefined,
+      message: draftError,
     };
   } else if (trackActiveEdit && editingCell) {
     activeEdit = {
@@ -2252,6 +2278,7 @@ type HostStagingBuffer = EditBufferState & {
   // edit shows the host's value again.
   settled: number;
   pendingStages: () => ReadonlyArray<Promise<boolean>>;
+  getStageGeneration: () => number;
   cancelOutstandingStages: () => void;
 };
 
@@ -2318,7 +2345,9 @@ function useHostStagingBuffer(
   // Edits handed to the host that its pending set does not show yet, by cell.
   const outstandingRef = useRef(new Map<string, { value: FieldValue | null }>());
   const stagesRef = useRef(new Set<Promise<boolean>>());
+  const stageGeneration = useRef(0);
   const pendingStages = useCallback(() => Array.from(stagesRef.current), []);
+  const getStageGeneration = useCallback(() => stageGeneration.current, []);
   const [settled, setSettled] = useState(0);
   const cancelOutstandingStages = useCallback(() => {
     stagesRef.current.clear();
@@ -2336,6 +2365,7 @@ function useHostStagingBuffer(
   }, [signature]);
 
   const set = useCallback((addr: CellAddress, value: PendingFieldValue) => {
+    stageGeneration.current += 1;
     const key = hostCellKey(addr);
     const outstanding = { value };
     outstandingRef.current.set(key, outstanding);
@@ -2396,6 +2426,7 @@ function useHostStagingBuffer(
     outstanding,
     settled,
     pendingStages,
+    getStageGeneration,
     cancelOutstandingStages,
     set,
     updateMeta: noop,
