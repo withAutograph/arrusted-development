@@ -758,9 +758,7 @@ begin
     select coalesce(jsonb_agg(distinct projected.field_id), '[]'::jsonb) into value_projection
     from (
       select jsonb_array_elements_text(authorization_fields) field_id
-      union select grant_value.value#>>'{record,field}'
-      from jsonb_array_elements(coalesce(authorization_grants->'grants','[]'::jsonb)) grant_value(value)
-      where grant_value.value#>>'{record,kind}' in ('actor_equals_field','member_of')
+      union select unnest(predicate_fields)
       union select relation_through where relation_through is not null
     ) projected
     where projected.field_id not like '$%';

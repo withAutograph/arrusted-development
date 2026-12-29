@@ -48,7 +48,13 @@ export type SchemaAuthorizationGrant = {
   role: string;
   model: string;
   operations: readonly string[];
-  record?: { kind: string; field?: string };
+  record?: {
+    kind: string;
+    field?: string;
+    membership_model?: string;
+    membership_field?: string;
+    actor_field?: string;
+  };
   read_fields?: readonly string[];
   write_fields?: readonly string[];
 };
@@ -108,7 +114,7 @@ function readableFieldIds(
     const predicate =
       !grant.record || grant.record.kind === "all"
         ? "all"
-        : `${grant.record.kind}:${grant.record.field ?? ""}`;
+        : JSON.stringify(grant.record, Object.keys(grant.record).sort());
     const ids = groups.get(predicate) ?? new Set<string>();
     for (const fieldId of grant.read_fields ?? []) ids.add(fieldId);
     groups.set(predicate, ids);

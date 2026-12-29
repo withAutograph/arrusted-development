@@ -653,7 +653,9 @@ begin
    when grant_value->'record'->>'kind'='actor_equals_field' then
     format('coalesce((%s)->%L->>''value''=%L,false)',values_sql,grant_value->'record'->>'field',captured->>'actor_id')
    when grant_value->'record'->>'kind'='member_of' then
-    format('coalesce(%L::jsonb ? ((%s)->%L->''value''->>''value''),false)',grant_value->'member_ids',values_sql,grant_value->'record'->>'field')
+    -- data_query binds the captured grants at $14. Keep the ID set out
+    -- of the generated text, which repeats this test for each field.
+    format('coalesce(($14->''grants''->%s->''member_ids'') ? ((%s)->%L->''value''->>''value''),false)',i,values_sql,grant_value->'record'->>'field')
    else 'false' end;
  end loop;
  if cardinality(matches)=0 then return 'false'; end if;
