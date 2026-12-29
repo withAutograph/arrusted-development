@@ -39,6 +39,7 @@ const SCHEMA: Schema = {
       fields: [
         { id: "name", label: "Name", type: "text", required: true },
         { id: "label", label: "Label", type: "text", required: false },
+        { id: "quantity", label: "Quantity", type: "number", required: false },
         { id: "owner", label: "Owner", type: "relation", required: false, target_model: "person" },
       ],
     },
@@ -52,7 +53,11 @@ const ROWS: [VisibleRecord, VisibleRecord] = [
   {
     record_id: "w-1",
     effective_start: "2026-01-01",
-    values: { name: text("North"), label: text("Alpha") },
+    values: {
+      name: text("North"),
+      label: text("Alpha"),
+      quantity: { type: "number", value: "10" },
+    },
     custom_fields: [],
   },
   {
@@ -146,6 +151,54 @@ function pasteInto(target: HTMLElement, content: string) {
 }
 
 describe("host-owned staging", () => {
+  it.each([
+    { fieldId: "label", label: "Label", draft: text("typed"), pasted: text("Pasted") },
+    {
+      fieldId: "quantity",
+      label: "Quantity",
+      draft: { type: "number" as const, value: "23" },
+      pasted: { type: "number" as const, value: "42" },
+    },
+  ])(
+    "commits ordinary blur and keeps accepted paste as the sole handoff for $label",
+    async ({ fieldId, label, draft, pasted }) => {
+      const onStage = vi.fn();
+      const onPaste = vi
+        .fn<NonNullable<HostStaging["onPaste"]>>()
+        .mockReturnValueOnce({ ok: false, message: "Paste refused." })
+        .mockReturnValue({ ok: true });
+      const grid = mount({ pending: [], sinks: { onStage, onRevert: vi.fn(), onPaste } });
+      const user = userEvent.setup();
+      await waitFor(() => expect(cell("w-1", fieldId)).toBeInTheDocument());
+
+      async function openWithDraft() {
+        act(() => {
+          grid.api().setFocusedCell(0, fieldId);
+          grid.api().startEditingCell({ rowIndex: 0, colKey: fieldId });
+        });
+        const editor = await screen.findByRole("textbox", { name: label });
+        await user.clear(editor);
+        await user.type(editor, draft.value);
+        return editor;
+      }
+
+      let editor = await openWithDraft();
+      expect(pasteInto(editor, pasted.value)).toBe(false);
+      expect(editor).toHaveValue(draft.value);
+      expect(onStage).not.toHaveBeenCalled();
+      fireEvent.blur(editor);
+      expect(onStage).toHaveBeenCalledExactlyOnceWith({ rowKey: "w-1", fieldId, value: draft });
+
+      onStage.mockClear();
+      onPaste.mockClear();
+      editor = await openWithDraft();
+      expect(pasteInto(editor, pasted.value)).toBe(false);
+      expect(onPaste).toHaveBeenCalledExactlyOnceWith([{ rowKey: "w-1", fieldId, value: pasted }]);
+      expect(onStage).not.toHaveBeenCalled();
+      expect(editor).not.toBeInTheDocument();
+    },
+  );
+
   it("pastes a parsed column as one versioned host batch", async () => {
     const onPaste = vi.fn(() => ({ ok: true as const }));
     const onStage = vi.fn();

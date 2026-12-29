@@ -233,6 +233,19 @@ function useEditableRowVersionGridCore(
   const trackActiveEdit = hosted && hostStaging?.trackActiveEdit === true;
   const pasteEnabled = hostStaging?.onPaste !== undefined;
   const [columnPasteError, setColumnPasteError] = useState<string | null>(null);
+  // A rejection describes one paste. Dismiss it on the next interaction,
+  // including a toolbar action outside the grid.
+  useEffect(() => {
+    if (!columnPasteError) return;
+    const dismiss = () => setColumnPasteError(null);
+    document.addEventListener("keydown", dismiss, true);
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => {
+      document.removeEventListener("keydown", dismiss, true);
+      document.removeEventListener("pointerdown", dismiss, true);
+    };
+  }, [columnPasteError]);
+
   // Under host staging the pending set and rows change while a cell editor
   // may be open (an agent stages another row). Rebuilding the columns would
   // close that editor, so the column callbacks read the host's latest pending
@@ -526,6 +539,11 @@ function useEditableRowVersionGridCore(
   type EditingCell = CellAddress & CapturedEditBase;
   const activeDraft = useRef<TrackedEditor | null>(null);
   const editingCellRef = useRef<EditingCell | null>(null);
+  const closingPastedCell = useRef<CellAddress | null>(null);
+  const isClosingPastedCell = useCallback((rowKey: string, fieldId: FieldId) => {
+    const closing = closingPastedCell.current;
+    return closing?.rowKey === rowKey && closing.fieldId === fieldId;
+  }, []);
   const editGeneration = useRef(0);
   const [displayedDraft, setDisplayedDraft] = useState<TrackedEditor | null>(null);
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
@@ -916,7 +934,17 @@ function useEditableRowVersionGridCore(
         setColumnPasteError(result.message);
         return;
       }
-      if (anchor.editing) closeActiveEdit();
+      const pastedEditor = anchor.editing ? edits[0]?.addr : undefined;
+      if (pastedEditor) {
+        // AG Grid restores focus during stopEditing. That blur can try to
+        // stage the editor's old value after the host accepted the paste.
+        closingPastedCell.current = pastedEditor;
+        try {
+          closeActiveEdit();
+        } finally {
+          closingPastedCell.current = null;
+        }
+      }
       setColumnPasteError(null);
       setInvalidCells((current) => {
         if (!edits.some(({ addr }) => current.has(hostCellKey(addr)))) return current;
@@ -957,6 +985,7 @@ function useEditableRowVersionGridCore(
           return false;
         }
         if (!params.data) return false;
+        if (isClosingPastedCell(params.data.record_id, fieldId)) return false;
         if (rowReadOnlyRef.current?.(params.data.record_id) === true) return false;
         const supplied = params.newValue as FieldValue | null | undefined;
         // Emptying an already-empty cell is a no-op (checked first, so a
@@ -1037,6 +1066,7 @@ function useEditableRowVersionGridCore(
       getProjectedValue,
       hosted,
       hostOutstanding,
+      isClosingPastedCell,
       mode,
       reevaluateRowSiblings,
       refreshCellsFor,
@@ -1061,6 +1091,7 @@ function useEditableRowVersionGridCore(
           return false;
         }
         if (!params.data) return false;
+        if (isClosingPastedCell(params.data.record_id, fieldId)) return false;
         if (rowReadOnlyRef.current?.(params.data.record_id) === true) return false;
         const prior = getProjectedValue(params.data.record_id, fieldId);
         // Emptying a cell (Delete key, a picker's Clear, or an editor
@@ -1131,6 +1162,7 @@ function useEditableRowVersionGridCore(
       getProjectedValue,
       hosted,
       hostOutstanding,
+      isClosingPastedCell,
       mode,
       reevaluateRowSiblings,
       refreshCellsFor,

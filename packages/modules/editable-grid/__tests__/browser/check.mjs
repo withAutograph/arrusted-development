@@ -380,6 +380,7 @@ async function checkColumnPaste(page) {
   assert.equal(await input.inputValue(), "18");
   assert.equal(JSON.parse(await pastes.textContent()).length, 1);
   await input.press("Escape");
+  await page.getByRole("alert").waitFor({ state: "detached" });
   await cell("Bravo").filter({ hasText: /34/ }).waitFor();
 
   await cell("Alpha").hover();
