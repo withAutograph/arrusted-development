@@ -628,6 +628,60 @@ test("MCP: the canvas resource and open_canvas, standing alone as text", async (
   }
 });
 
+test("MCP: recent_activity bounds a read-only summary without exposing private metadata", async () => {
+  const entry = {
+    status: "draft",
+    source_kind: "agent",
+    created_at: "2026-12-17T10:00:00Z",
+    applied_at: null,
+    touched_record_count: 3,
+  };
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    ...entry,
+    change_set_id: 100 - i,
+    actor_id: "private",
+    source_ref: "private",
+    notes: "private",
+  }));
+  const h = fakeContext(() => rows);
+  const handler = createWorkSessionMcpHandler({
+    definition,
+    conversationId: "activity",
+    canReadRecentActivity: true,
+    contextForTurn: (_turn, action) => {
+      expect(action).toEqual({ kind: "activity" });
+      return h.context;
+    },
+  });
+  const client = new Client({ name: "tools-test", version: "1.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("http://app.test/mcp"), {
+      fetch: (url, init) => handler.fetch(new Request(url, init)),
+    }),
+  );
+  try {
+    const { tools } = await client.listTools();
+    expect(tools.find((t) => t.name === "recent_activity")?.annotations?.readOnlyHint).toBe(true);
+    expect(tools.some((t) => t.name === "inspect_draft")).toBe(false);
+    const read = async () => {
+      const reply = await client.callTool({ name: "recent_activity", arguments: {} });
+      expect(reply.isError).toBeFalsy();
+      return JSON.parse((reply.content as { text: string }[])[0]!.text);
+    };
+    const full = await read();
+    expect(full.entries).toHaveLength(100);
+    expect(full.entries[0]).toEqual({ ...entry, change_set_id: 100 });
+    expect(full.older_changes_possible).toBe(true);
+    rows.splice(1);
+    expect(await read()).toEqual({
+      entries: [{ ...entry, change_set_id: 100 }],
+      older_changes_possible: false,
+    });
+  } finally {
+    await client.close();
+  }
+});
+
 test("MCP: inspect_draft reads the authorized diff for just one pending proposal", async () => {
   const changeSetId = 17;
   const record = {
@@ -684,6 +738,7 @@ test("MCP: inspect_draft reads the authorized diff for just one pending proposal
     const inspectTool = tools.find((tool) => tool.name === "inspect_draft");
     expect(inspectTool?.annotations?.readOnlyHint).toBe(true);
     expect(inspectTool?.inputSchema.required).toEqual(["change_set_id"]);
+    expect(tools.map((tool) => tool.name)).not.toContain("recent_activity");
     expect(tools.map((tool) => tool.name)).not.toContain("approve_draft");
     expect(tools.map((tool) => tool.name)).not.toContain("submit_draft");
     const opened = await inspect();

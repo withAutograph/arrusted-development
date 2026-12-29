@@ -145,6 +145,7 @@ export type CanvasAgentSession = {
   canReviseDraft?: boolean;
   /** An inspect turn enforces current draft read access using the supplied roles. */
   canInspectDraft?: boolean;
+  canReadRecentActivity?: boolean;
   contextForTurn: (turnId: string, roles?: CanvasRoles, action?: InstructedAction) => DataContext;
   /** This binding enforces the supplied roles for every operation. */
   supportsViewer?: true;
@@ -180,6 +181,7 @@ export function createCanvasAgentSession(input: {
     canPublishStaged?: boolean;
     canReviseDraft?: boolean;
     canInspectDraft?: boolean;
+    canReadRecentActivity?: boolean;
   };
   /** Return current roles for viewer-aware hosts, draft inspection and approval. */
   recheck: (capability: string) => Promise<void | readonly string[]>;
@@ -191,6 +193,7 @@ export function createCanvasAgentSession(input: {
   const canApproveDraft = input.grant.canApproveDraft === true;
   const canReviseDraft = input.grant.canReviseDraft === true;
   const canInspectDraft = input.grant.canInspectDraft === true;
+  const canReadRecentActivity = input.grant.canReadRecentActivity === true;
   const contextForTurn: CanvasAgentSession["contextForTurn"] = (turnId, roles, action) => {
     if (action?.kind === "approve" && !canApproveDraft) throw approverRequired();
     if (action?.kind === "revise" && !canReviseDraft) throw approverRequired();
@@ -200,6 +203,9 @@ export function createCanvasAgentSession(input: {
     const reviseDraftId = action?.kind === "revise" ? action.draftId : undefined;
     const approveDraftId = action?.kind === "approve" ? action.draftId : undefined;
     const wholeSession = action?.kind === "submit_all";
+    const readsActivity = action?.kind === "activity";
+    if (readsActivity && !canReadRecentActivity)
+      throw new Error("authorization_denied: this connection cannot read recent activity");
     const readsDraft = action?.kind === "inspect";
     if (readsDraft && !canInspectDraft)
       throw new Error("authorization_denied: this connection cannot inspect drafts");
@@ -211,7 +217,7 @@ export function createCanvasAgentSession(input: {
       customerId: organizationId,
       actorId,
       sourceKind: "agent",
-      readOnly: readsDraft,
+      readOnly: readsDraft || readsActivity,
       agent: {
         turnId,
         grantId,
@@ -243,9 +249,14 @@ export function createCanvasAgentSession(input: {
           if (!assigned || !canvasAccess(roles, assigned)?.approver) throw approverRequired();
           return;
         }
+        const readCapability = readsActivity
+          ? "drafts.recentActivity"
+          : readsDraft
+            ? "drafts.diff"
+            : undefined;
         if (
-          readsDraft
-            ? capability !== "drafts.diff"
+          readCapability
+            ? capability !== readCapability
             : !agentCapabilityAllowed(input.definition, capability)
         )
           throw new Error(`authorization_denied: the agent context does not allow ${capability}`);
@@ -260,7 +271,7 @@ export function createCanvasAgentSession(input: {
             ? "work_session.submit_all"
             : capability,
         );
-        if (roles === undefined && !readsDraft) return;
+        if (roles === undefined && !readCapability) return;
         const access = roles && assigned ? canvasAccess(roles, assigned) : undefined;
         // An agent update can change the date and rerun rules, staging edits.
         const workWrite =
@@ -281,6 +292,7 @@ export function createCanvasAgentSession(input: {
     canPublishStaged,
     canReviseDraft,
     canInspectDraft,
+    canReadRecentActivity,
     contextForTurn,
     supportsViewer: true,
     close: async () => {},
@@ -1582,6 +1594,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
               canReviseDraft: session.canReviseDraft === true,
               canApproveDraft: session.canApproveDraft === true,
               canInspectDraft: session.canInspectDraft === true,
+              canReadRecentActivity: session.canReadRecentActivity === true,
               contextForTurn: (turnId, action) =>
                 session.contextForTurn(
                   turnId,
@@ -1589,7 +1602,8 @@ export function createCanvasHost(config: CanvasHostConfig) {
                     action?.kind === "publish" ||
                     action?.kind === "revise" ||
                     action?.kind === "approve" ||
-                    action?.kind === "inspect"
+                    action?.kind === "inspect" ||
+                    action?.kind === "activity"
                     ? roles
                     : undefined,
                   action,

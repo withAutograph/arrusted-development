@@ -1173,11 +1173,12 @@ describe("routes", () => {
     const listedTools = await listed.text();
     expect(listedTools).toContain("stage_changes");
     expect(listedTools).not.toContain("inspect_draft");
+    expect(listedTools).not.toContain("recent_activity");
     expect(opened).toEqual(["Bearer a.b.c", "Bearer a.b.c", "closed"]);
   });
 
   test.each([undefined, "viewer"])(
-    "the MCP draft inspection checks current read access with viewer role %s",
+    "MCP draft inspection and activity check current read access with viewer role %s",
     async (viewer) => {
       let assigned: readonly string[] = [viewer ?? "member"];
       const version = {
@@ -1205,7 +1206,9 @@ describe("routes", () => {
               {
                 result: {
                   ok: true,
-                  data: { change_set_id: 17, source_change_set_id: 17, records: [version] },
+                  data: sql.includes("kernel_recent_activity")
+                    ? []
+                    : { change_set_id: 17, source_change_set_id: 17, records: [version] },
                 },
               },
             ],
@@ -1220,12 +1223,18 @@ describe("routes", () => {
         } as unknown as Parameters<typeof createCanvasAgentSession>[0]["pool"],
         appId: "canvas-host",
         definition,
-        grant: { grantId: "g", actorId: "person", organizationId: "tenant", canInspectDraft: true },
+        grant: {
+          grantId: "g",
+          actorId: "person",
+          organizationId: "tenant",
+          canInspectDraft: true,
+          canReadRecentActivity: true,
+        },
         recheck,
         verifyRelease: () => {},
       });
       const { host } = harness({ viewer, agent: { open: async () => session } });
-      const inspect = async () => {
+      const read = async (name: "inspect_draft" | "recent_activity") => {
         const response = await host.routes.mcp(
           new Request("https://zone.test/canvas-host/api/mcp", {
             method: "POST",
@@ -1238,22 +1247,39 @@ describe("routes", () => {
               jsonrpc: "2.0",
               id: 1,
               method: "tools/call",
-              params: { name: "inspect_draft", arguments: { change_set_id: 17 } },
+              params: { name, arguments: name === "inspect_draft" ? { change_set_id: 17 } : {} },
             }),
           }),
         );
         expect(response.status).toBe(200);
         return await response.text();
       };
-      expect(await inspect()).toContain("after_tombstones_record");
+      expect(await read("inspect_draft")).toContain("after_tombstones_record");
       expect(kernelRead).toHaveBeenCalledExactlyOnceWith(
         expect.stringContaining("kernel_change_set_diff"),
         { app_id: "canvas-host", customer_id: "tenant", actor_id: "person", change_set_id: 17 },
       );
+      expect(await read("recent_activity")).toContain("older_changes_possible");
+      expect(kernelRead).toHaveBeenLastCalledWith(
+        expect.stringContaining("kernel_recent_activity"),
+        {
+          app_id: "canvas-host",
+          customer_id: "tenant",
+          actor_id: "person",
+          limit: 100,
+          statuses: ["mainline", "draft"],
+        },
+      );
       assigned = [];
-      expect(await inspect()).toContain("authorization_denied");
-      expect(kernelRead).toHaveBeenCalledOnce();
-      expect(recheck.mock.calls).toEqual([["drafts.diff"], ["drafts.diff"]]);
+      expect(await read("inspect_draft")).toContain("authorization_denied");
+      expect(await read("recent_activity")).toContain("authorization_denied");
+      expect(kernelRead).toHaveBeenCalledTimes(2);
+      expect(recheck.mock.calls).toEqual([
+        ["drafts.diff"],
+        ["drafts.recentActivity"],
+        ["drafts.diff"],
+        ["drafts.recentActivity"],
+      ]);
     },
   );
 });
