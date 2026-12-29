@@ -31,6 +31,8 @@ try {
           timeout: 120_000,
         });
         await checkToolbar(page);
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await checkBaseVersion(page);
         assert.deepEqual(pageErrors, []);
         console.log(`Hosted editor in ${tier}: passed`);
       } finally {
@@ -52,7 +54,15 @@ async function checkToolbar(page) {
   const input = (label = "Quantity") => page.getByRole("textbox", { name: label, exact: true });
   const quantity = cell("Bravo", "quantity");
   const reserve = cell("Bravo", "reserve");
-  const stroke = (target) => target.evaluate((element) => getComputedStyle(element).boxShadow);
+  const assertStroke = (row, field, visible) =>
+    page.waitForFunction(
+      ({ row, field, visible }) => {
+        const element = document.querySelector(`[row-id="${row}"] [col-id="${field}"]`);
+        const shadow = element && getComputedStyle(element).boxShadow;
+        return !!shadow && (shadow !== "none") === visible;
+      },
+      { row, field, visible },
+    );
   const assertActive = async (row, field, draft, valid) => {
     await page.waitForFunction(
       ({ row, field, draft, valid }) => {
@@ -71,16 +81,16 @@ async function checkToolbar(page) {
   };
 
   await quantity.waitFor();
-  assert.notEqual(await stroke(quantity), "none");
-  assert.equal(await stroke(cell("Locked", "quantity")), "none");
-  assert.equal(await stroke(cell("Bravo", "name")), "none");
+  await assertStroke("Bravo", "quantity", true);
+  await assertStroke("Locked", "quantity", false);
+  await assertStroke("Bravo", "name", false);
   await button("Switch mode").click();
-  assert.equal(await stroke(quantity), "none");
+  await assertStroke("Bravo", "quantity", false);
   await quantity.dblclick();
   assert.equal(await input().count(), 0);
   await button("Switch mode").click();
   await button("Switch highlight").click();
-  assert.equal(await stroke(quantity), "none");
+  await assertStroke("Bravo", "quantity", false);
   await button("Switch highlight").click();
 
   await quantity.click();
@@ -176,7 +186,7 @@ async function checkToolbar(page) {
   await page.waitForFunction(
     () => document.querySelector('output[aria-label="Stages in flight"]').textContent === "0",
   );
-  assert.equal((await quantity.textContent()).trim(), "10");
+  assert.equal((await quantity.textContent()).trim(), "101");
   await reserve.filter({ hasText: /^5$/ }).waitFor();
   assert.equal(await button("Save").isDisabled(), true);
   assert.equal(await status("Stages").textContent(), "6");
@@ -213,7 +223,7 @@ async function checkToolbar(page) {
   await quantity.hover();
   await quantity.getByRole("button", { name: "Revert" }).click();
   assert.equal(await status("Reverts").textContent(), "1");
-  assert.equal((await quantity.textContent()).trim(), "10");
+  assert.equal((await quantity.textContent()).trim(), "101");
   assert.match(await reserve.textContent(), /7/);
   assert.equal(await input().count(), 0);
   await quantity.click();
@@ -229,7 +239,66 @@ async function checkToolbar(page) {
   await quantity.hover();
   await quantity.getByRole("button", { name: "Revert" }).click();
   assert.equal(await status("Reverts").textContent(), "2");
-  assert.equal((await quantity.textContent()).trim(), "10");
+  assert.equal((await quantity.textContent()).trim(), "101");
   assert.match(await reserve.textContent(), /7/);
   assert.equal(await input().count(), 0);
+}
+
+async function checkBaseVersion(page) {
+  const cell = (field) => page.locator(`[row-id="Bravo"] [col-id="${field}"]`);
+  const input = (label) => page.getByRole("textbox", { name: label, exact: true });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const draft = page.getByRole("status", { name: "Active draft" });
+  const saves = page.getByRole("status", { name: "Saves" });
+  const conflicts = page.getByRole("status", { name: "Version conflicts" });
+  const revert = (field) => cell(field).getByRole("button", { name: "Revert" });
+  const quantity = cell("quantity");
+
+  await quantity.click();
+  await input("Quantity").fill("31");
+  await button("Refresh Alpha").click();
+  await button("Refresh Bravo").click();
+  assert.equal(await input("Quantity").inputValue(), "31");
+  await draft.filter({ hasText: '"baseVersion":"Bravo-v1"' }).waitFor();
+  await button("Save").click();
+  await conflicts.filter({ hasText: /^1$/ }).waitFor();
+  assert.equal(await saves.textContent(), "[]");
+
+  await cell("reserve").click();
+  await input("Reserve").fill("8");
+  await draft.filter({ hasText: '"baseVersion":"Bravo-v1"' }).waitFor();
+  await input("Reserve").press("Enter");
+  await revert("reserve").waitFor({ state: "attached" });
+  await quantity.hover();
+  await revert("quantity").click();
+  await quantity.filter({ hasText: /^40$/ }).waitFor();
+  await button("Save").click();
+  await conflicts.filter({ hasText: /^2$/ }).waitFor();
+  assert.equal(await saves.textContent(), "[]");
+  await cell("reserve").hover();
+  await revert("reserve").click();
+
+  await quantity.click();
+  await input("Quantity").fill("41");
+  await draft.filter({ hasText: '"baseVersion":"Bravo-v1+"' }).waitFor();
+  await button("Save").click();
+  await saves.filter({ hasText: '"baseVersion":"Bravo-v1+"' }).waitFor();
+  await quantity.filter({ hasText: /^41$/ }).waitFor();
+  assert.equal(JSON.parse(await saves.textContent())[0][0].baseVersion, "Bravo-v1+");
+
+  await quantity.click();
+  await input("Quantity").fill("42");
+  await draft.filter({ hasText: '"baseVersion":"Bravo-v1++"' }).waitFor();
+  await input("Quantity").press("Enter");
+  await revert("quantity").waitFor({ state: "attached" });
+  await button("Refresh Bravo").click();
+  await button("Discard").click();
+  await quantity.filter({ hasText: /^40$/ }).waitFor();
+  await quantity.click();
+  await input("Quantity").fill("43");
+  await draft.filter({ hasText: '"baseVersion":"Bravo-v1+++"' }).waitFor();
+  await button("Save").click();
+  await saves.filter({ hasText: '"baseVersion":"Bravo-v1+++"' }).waitFor();
+  await quantity.filter({ hasText: /^43$/ }).waitFor();
+  assert.equal(JSON.parse(await saves.textContent())[1][0].baseVersion, "Bravo-v1+++");
 }

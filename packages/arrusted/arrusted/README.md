@@ -564,9 +564,19 @@ supplied, the field sends the React event to `onChange` and the value to
 
 Pass `trackActiveEdit: true` on `hostStaging` when a preview grid has its own
 Save and Discard toolbar. The controller's `activeEdit` reports the cell's
-record and field IDs, raw text, validity and validation message for text and
-number inputs. The grid uses the field's existing validator. Finish other
-editor types inside the grid before saving.
+record and field IDs, original record version when available, raw text,
+validity and validation message for text and number inputs. The grid uses
+the field's existing validator. Finish other editor types inside the grid
+before saving.
+
+Supply `VisibleRecord.version_id` on baseline rows. The grid reports the
+original version as `baseVersion` on `activeEdit` and in `onStage`, even if
+the row refreshes before the editor commits. Store that version on the host's
+pending cells for the record and pass it back with `pending`. Use it as the
+expected version when saving. Keep it while the record has pending changes,
+and release it when the last change is reverted, discarded or saved. Cells
+marked `settling` no longer contribute a pending version. Rows without a version
+cannot supply a version for a conditional write.
 
 Enable Discard when an editor is open or there are staged changes. Call
 `controller.cancelActiveEdit()` before clearing the host's staged changes.

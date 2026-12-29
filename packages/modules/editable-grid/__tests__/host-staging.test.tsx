@@ -47,7 +47,7 @@ const SCHEMA: Schema = {
 };
 
 const text = (value: string) => ({ type: "text" as const, value });
-const ROWS: VisibleRecord[] = [
+const ROWS: [VisibleRecord, VisibleRecord] = [
   {
     record_id: "w-1",
     effective_start: "2026-01-01",
@@ -71,6 +71,7 @@ const OPTIONS = {
 type Sinks = Pick<HostStaging, "onStage" | "onRevert">;
 
 function mount(options: {
+  rows?: VisibleRecord[];
   pending: HostStagedCell[];
   sinks: Sinks;
   trackActiveEdit?: boolean;
@@ -80,12 +81,15 @@ function mount(options: {
   let api: GridApi | null = null;
   let controller: ReturnType<typeof useEditableRowVersionGridPreview>["controller"] | null = null;
   let setPending: (next: HostStagedCell[]) => void = () => {};
+  let setRows: (next: VisibleRecord[]) => void = () => {};
   type NoteGetter = (rowKey: string, fieldId: string) => CellNote | undefined;
   let setCellNote: (next: NoteGetter | undefined) => void = () => {};
   let columnDefs: unknown = null;
 
   const onCellClicked = vi.fn();
   function Harness() {
+    const [rows, updateRows] = useState(options.rows ?? ROWS);
+    setRows = updateRows;
     const [pending, update] = useState(options.pending);
     setPending = update;
     const [cellNote, updateNote] = useState(() => options.cellNote);
@@ -94,7 +98,7 @@ function mount(options: {
       modelId: "widget",
       asOf: "2026-10-19",
       scope: { appId: "demo", customerId: "demo" },
-      rows: ROWS,
+      rows,
       schema: SCHEMA,
       model: "widget",
       relationOptionsByModel: OPTIONS,
@@ -123,6 +127,7 @@ function mount(options: {
     controller: () => controller!,
     columnDefs: () => columnDefs,
     onCellClicked,
+    setRows: (next: VisibleRecord[]) => act(() => setRows(next)),
     setPending: (next: HostStagedCell[]) => act(() => setPending(next)),
     setCellNote: (next: NoteGetter | undefined) => act(() => setCellNote(next)),
   };
@@ -151,6 +156,113 @@ describe("host-owned staging", () => {
     expect(grid.controller().dirtyCount).toBe(0);
     expect(cell("w-1", "label")).toHaveTextContent("Gamma");
   });
+
+  it("hands off each bulk target's original version, including a refreshed pending row", async () => {
+    const onStage = vi.fn();
+    const grid = mount({
+      rows: [
+        { ...ROWS[0], version_id: "north-v1" },
+        { ...ROWS[1], version_id: "south-v2" },
+      ],
+      pending: [
+        {
+          rowKey: "w-2",
+          fieldId: "label",
+          value: text("Delta"),
+          prior: text("Beta"),
+          baseVersion: "south-v1",
+        },
+      ],
+      sinks: { onStage, onRevert: vi.fn() },
+    });
+    await waitFor(() => expect(screen.getByText("North")).toBeInTheDocument());
+
+    await act(async () => {
+      expect(
+        grid.controller().stageBulkUpdate({
+          rows: [{ rowKey: "w-1" }, { rowKey: "w-2" }],
+          fieldId: "name",
+          value: text("Updated"),
+          bulkGroupId: "rename",
+        }),
+      ).toEqual({ ok: true });
+    });
+    expect(onStage.mock.calls).toEqual([
+      [{ rowKey: "w-1", fieldId: "name", value: text("Updated"), baseVersion: "north-v1" }],
+      [{ rowKey: "w-2", fieldId: "name", value: text("Updated"), baseVersion: "south-v1" }],
+    ]);
+  });
+
+  it.each([true, false])(
+    "preserves the original version with trackActiveEdit=%s",
+    async (trackActiveEdit) => {
+      const first = Promise.withResolvers<void>();
+      const onStage = vi.fn().mockReturnValueOnce(first.promise);
+      const row = { ...ROWS[0], version_id: "version-1" };
+      const grid = mount({
+        rows: [row, ROWS[1]],
+        pending: [],
+        sinks: { onStage, onRevert: vi.fn() },
+        trackActiveEdit,
+      });
+      await waitFor(() => expect(screen.getByText("North")).toBeInTheDocument());
+      act(() => {
+        grid.api().setFocusedCell(0, "name");
+        grid.api().startEditingCell({ rowIndex: 0, colKey: "name" });
+      });
+      const editor = await screen.findByRole("textbox", { name: "Name" });
+      fireEvent.change(editor, { target: { value: "West" } });
+      const refreshed = { ...row, version_id: "version-2" };
+      grid.setRows([refreshed, ROWS[1]]);
+      if (trackActiveEdit) {
+        expect(grid.controller().activeEdit).toMatchObject({
+          draft: "West",
+          baseVersion: "version-1",
+        });
+      }
+      await userEvent.setup().keyboard("{Enter}");
+      const nameEdit = {
+        rowKey: "w-1",
+        fieldId: "name",
+        value: text("West"),
+        baseVersion: "version-1",
+      };
+      expect(onStage).toHaveBeenNthCalledWith(1, nameEdit);
+
+      const editLabel = (value: string) =>
+        act(() => {
+          grid.api().getRowNode("w-1")!.setDataValue("label", value, "edit");
+        });
+      editLabel("Gamma");
+      expect(onStage).toHaveBeenNthCalledWith(2, {
+        rowKey: "w-1",
+        fieldId: "label",
+        value: text("Gamma"),
+        baseVersion: "version-1",
+      });
+
+      const pending = { ...nameEdit, prior: text("North") };
+      grid.setPending([pending]);
+      await act(async () => first.resolve());
+      editLabel("Delta");
+      expect(onStage).toHaveBeenNthCalledWith(3, {
+        rowKey: "w-1",
+        fieldId: "label",
+        value: text("Delta"),
+        baseVersion: "version-1",
+      });
+      await act(async () => {});
+
+      grid.setPending([{ ...pending, settling: true }]);
+      editLabel("Epsilon");
+      expect(onStage).toHaveBeenNthCalledWith(4, {
+        rowKey: "w-1",
+        fieldId: "label",
+        value: text("Epsilon"),
+        baseVersion: "version-2",
+      });
+    },
+  );
 
   it("stops Save when another cell stages while the first stage is pending", async () => {
     const first = Promise.withResolvers<void>();
