@@ -82,8 +82,9 @@ Hard limits while prototyping:
 - No CUE, no change to `schema/`, no migrations, no database reads or
   writes, no server actions, API routes, auth changes, integrations, network
   calls or environment variables. Data comes from the sample-data file.
-- Reuse shared components from `arrusted/ui` and the existing styles in
-  `app/styles.css`. Start with the [UI composition examples](references/ui-composition.md).
+- Before writing JSX, read the [UI guide](references/ui-composition.md) and
+  inspect the installed `arrusted/ui` exports. Map the planned controls to
+  components in the brief and check the mapping when reviewing the prototype.
   Use semantic HTML for surrounding content and layout. Add a class only when
   nothing fits, reusing existing tokens. Keep the existing visual system.
   Do not import a component library that `package.json` does not already list.

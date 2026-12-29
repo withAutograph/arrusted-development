@@ -22,6 +22,23 @@ bunx arrusted@0.4.1 create inventory --brief "Track equipment and the sites that
 
 It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`. Then follow [the first sign-in steps](#sign-in-as-the-first-approver).
 
+### Refresh coding-agent skills
+
+After upgrading the package in an app made with `arrusted create`, run
+`bunx arrusted skills refresh` beside `arrusted.app.json`. This copies the
+installed version's guides into `.agents/skills/`. Claude shares that directory
+or receives the same updates in its fallback copy. The command backs up files
+that differ under `.local/arrusted-skills-*/` before replacing them. Review
+the diff and reapply any customizations from the printed backup location.
+It leaves unrelated files and your `AGENTS.md` alone. In older apps, add this
+line to `AGENTS.md` to make the check visible at the start of every session.
+
+> Before writing UI, read `.agents/skills/design-app/references/ui-composition.md`
+> and check installed `arrusted/ui` exports. Map controls to shared components in
+> the plan, explain exceptions and verify the mapping in review.
+
+### Install in an existing app
+
 To add Arrusted to an existing app, install the package. Check the installed version before using the 0.4 examples below.
 
 ```bash

@@ -4,6 +4,11 @@ Use when the builder says "I want a page that stores this, shows that, and lets
 me do X" and needs a board, a dashboard, a guided form, or a view across
 tables. Table pages already support ordinary record creation and CSV import.
 
+Before writing JSX, read the [UI guide](../../design-app/references/ui-composition.md)
+and inspect the installed `arrusted/ui` exports. Map controls to shared
+components in the plan. Explain each custom primitive in one sentence and
+check the mapping in review.
+
 ## Custom-page participation (One App, Two Doors)
 
 Custom pages and Canvas are two doors into the **same app and same data**:
@@ -62,12 +67,11 @@ Custom pages and Canvas are two doors into the **same app and same data**:
   drill-down. Filtering today's results in the browser loses old versions.
   Use the app's business day or the person's local day for a default.
   Slicing a UTC timestamp can select the wrong day near midnight.
-- Start with the shared [UI composition examples](../../design-app/references/ui-composition.md),
-  [information composition guidance](../../design-app/references/information-composition.md)
+- Use the [information composition guidance](../../design-app/references/information-composition.md)
   and [interaction guidance](../../design-app/references/interactions.md).
   When turning a prototype into a real page, keep its reviewed layout and
-  interactions as you connect the generated operations. Use labeled inputs,
-  native buttons and the existing styles in `app/styles.css`.
+  interactions as you connect the generated operations. Use labeled fields,
+  shared controls and the existing styles in `app/styles.css`.
 - Follow the record entry panel's status feedback with `role="status"` for
   success and `role="alert"` for errors. Use words the builder would use.
 
