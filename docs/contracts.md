@@ -1262,7 +1262,7 @@ with `include_pending_drafts` previews every pending draft over mainline (see
 History APIs derive from version rows and change_set metadata:
 
 - `change_set_diff(change_set_id)`
-- `field_history(model_id, record_id, field_id?, as_of?, limit?)`
+- `field_history(model_id, record_id, field_id?, as_of?, limit?, changes_only?)`
 - `recent_activity(scope, limit?, model_id?, model_ids?, statuses?, source_kinds?, source_ref?)`
 
 `recent_activity` accepts either a single `model_id` or a list of `model_ids`.
@@ -1402,6 +1402,28 @@ writes `untombstones_record` rows today: a deleted record is restored by
 reverting its tombstone, which history shows as a reverted tombstone entry.
 
 `field_history.as_of`, when supplied, excludes logical snapshots whose `effective_start` is later than that date before limiting. `field_history.limit` is clamped to `1..=100`; omission defaults to `100`. It selects the latest logical snapshots by descending effective date, lifecycle, and mainline `applied_order` (or non-causal `created_order` for explicitly requested draft/discarded rows) before applying the limit. Snapshots are keyed by `(change_set_id, effective_start)` and then expanded into their physical version rows. All rows belonging to a selected logical snapshot are returned in chronological semantic order. Record details requests 21 snapshots: one comparison-only predecessor plus 20 candidate snapshots. The predecessor is never emitted as a change; after snapshot deltas are flattened, displayed output is capped separately at 20 field-change entries. `truncated` is true whenever either the snapshot window or flattened-entry cap omits history.
+
+With `changes_only: true`, supply a single stored `field_id` and use the
+default published stages. The result is `{ origin, changes, incomplete }`.
+The database checks the same explicit field grant on every snapshot through
+`as_of` before returning any data. An inaccessible snapshot denies the read
+even if it would fall outside the final change limit. Actor and notes grants
+still apply separately to each event.
+
+Each entry in `changes` carries the usual history attributes plus
+`previous_value` and `applied_order`. Compare the stored value with its
+predecessor at the time of publication, considering reversals at that time.
+A later backfill cannot turn an unrelated edit into a change. A scalar clear
+has `value: null`. A relation list starts empty. Only clearing a previously
+populated list counts as a change to `[]`. Deleting the record does not clear each field. Reverted value
+changes retain their stage and reversal reference.
+
+The result lists the newest effective dates first, then the highest publication
+order. The limit counts value changes only and `incomplete` indicates omitted
+older changes. `origin` identifies the change behind the selected value or
+clear, even outside that window. It is null for a deleted record or a field
+with no value change. Omit `as_of` to include future versions too. This is a
+single-record history scan. Load it on demand.
 
 The work-session `record_history` tool formats the generated data client's
 decoded `field_history` entries without issuing extra queries or widening

@@ -1530,6 +1530,19 @@ declare
   row_fields jsonb;
   entry_value jsonb;
   entries_json jsonb := '[]'::jsonb;
+  changes_only boolean := coalesce(request->'changes_only' = 'true'::jsonb, false);
+  incomplete boolean := false;
+  -- Each image stores its publication and undo order and an index into origins.
+  -- Unrelated edits share one copy of the change that established the value.
+  image_orders bigint[] := '{}';
+  undo_orders bigint[] := '{}';
+  image_origins integer[] := '{}';
+  origins jsonb[] := '{}';
+  prior integer;
+  origin_index integer;
+  active_origin integer;
+  previous_value jsonb;
+  entry jsonb;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then
     raise exception 'contract_validation_failed: request must be a JSON object';
@@ -1599,6 +1612,10 @@ begin
         and coalesce(definition.value->>'lifecycle', 'active') = 'active'
         and coalesce(definition.value->'archived_at', 'null'::jsonb) = 'null'::jsonb
     ) candidate;
+  end if;
+  if changes_only and (requested_kind is null or requested_kind not in ('declared','custom','many_relation')
+      or requested_stages <> array['mainline','reverted']) then
+    raise exception 'contract_validation_failed: changes_only requires one stored field and published history';
   end if;
   policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
   policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
@@ -1677,12 +1694,12 @@ begin
       limit $6
     )
     select v.id version_id, v.change_set_id, v.stage, v.effective_start, v.effective_end,
-      selected.schema_revision_id event_schema_revision_id, event_revision.schema event_schema,
-      (select revert_cs.id from change_set revert_cs
+      selected.causal_order, selected.schema_revision_id event_schema_revision_id, event_revision.schema event_schema,
+      (select array[revert_cs.id, revert_cs.applied_order] from change_set revert_cs
        where revert_cs.app_id = v.app_id and revert_cs.customer_id = v.customer_id
          and revert_cs.status = 'mainline' and revert_cs.applied_order is not null
          and revert_cs.source_kind = 'revert' and revert_cs.source_ref = v.change_set_id::text
-       order by revert_cs.applied_order desc, revert_cs.id desc limit 1) reverted_by,
+       order by revert_cs.applied_order desc, revert_cs.id desc limit 1) reversal,
       (%s) values,
       kernel_read_custom_field_map($8, $7->>'id', v.custom_fields) custom_values,
       coalesce(v.metadata, '{}'::jsonb) metadata,
@@ -1705,13 +1722,17 @@ begin
       on event_revision.id = selected.schema_revision_id
      and event_revision.app_id = v.app_id
      and event_revision.customer_id = v.customer_id
-    order by selected.effective_start, selected.tombstones_record, selected.untombstones_record,
+    -- A single publication can update and delete together. Its deletion
+    -- must not promote the value ahead of a newer same-day publication.
+    order by selected.effective_start, case when $9 then selected.causal_order end,
+      selected.tombstones_record, selected.untombstones_record,
       selected.causal_order, v.tombstones_record, v.untombstones_record, v.id
     $query$,
     version_table,version_filter,values_expression,many_expression,availability_expression,
     version_table,version_filter
   );
-  for history_row in execute query_sql using record_id, app_id, customer_id, requested_stages, requested_as_of, requested_limit,model_json,schema_json loop
+  for history_row in execute query_sql using record_id, app_id, customer_id, requested_stages, requested_as_of,
+    case when changes_only then null::bigint else requested_limit end,model_json,schema_json,changes_only loop
     if history_row.event_schema is null then
       raise exception 'schema_drift: change_set|change_set `%` pins missing schema revision `%`', history_row.change_set_id, history_row.event_schema_revision_id;
     end if;
@@ -1748,6 +1769,11 @@ begin
         from jsonb_array_elements(history_candidates) with ordinality candidate(value, ordinal);
       end if;
     end if;
+    -- Lifecycle markers are not field clears. Check their grants first.
+    if changes_only and (history_row.tombstones_record or history_row.untombstones_record) then
+      if history_row.stage = 'mainline' and history_row.tombstones_record then active_origin := null; end if;
+      continue;
+    end if;
     -- Attribution and lifecycle come from the owning change set and the
     -- physical version row; they are emitted on every entry kind.
     attribution_json := jsonb_build_object(
@@ -1770,7 +1796,7 @@ begin
         'effective_end', case when history_row.effective_end is null then null else to_char(history_row.effective_end, 'YYYY-MM-DD') end,
         'field_id', requested_field_id,
         'value', jsonb_build_object('type', 'json', 'value', history_row.metadata),
-        'reverted_by', history_row.reverted_by
+        'reverted_by', history_row.reversal[1]
       ) || attribution_json);
       continue;
     elsif requested_kind = 'lifecycle' then
@@ -1780,7 +1806,7 @@ begin
         'effective_end', case when history_row.effective_end is null then null else to_char(history_row.effective_end, 'YYYY-MM-DD') end,
         'field_id', requested_field_id,
         'value', jsonb_build_object('type', 'schema_lifecycle', 'value', history_row.availability),
-        'reverted_by', history_row.reverted_by
+        'reverted_by', history_row.reversal[1]
       ) || attribution_json);
       continue;
     end if;
@@ -1800,7 +1826,7 @@ begin
             'effective_end', case when history_row.effective_end is null then null else to_char(history_row.effective_end, 'YYYY-MM-DD') end,
             'field_id', field_id,
             'value', null,
-            'reverted_by', history_row.reverted_by
+            'reverted_by', history_row.reversal[1]
           ) || attribution_json || jsonb_build_object('withheld', true)
         );
         continue;
@@ -1822,8 +1848,7 @@ begin
           entry_value, history_row.event_schema_revision_id
         );
       end if;
-      entries_json := entries_json || jsonb_build_array(
-        jsonb_build_object(
+      entry := jsonb_build_object(
           'version_id', history_row.version_id,
           'change_set_id', history_row.change_set_id,
           'stage', history_row.stage,
@@ -1831,11 +1856,47 @@ begin
           'effective_end', case when history_row.effective_end is null then null else to_char(history_row.effective_end, 'YYYY-MM-DD') end,
           'field_id', field_id,
           'value', entry_value,
-          'reverted_by', history_row.reverted_by
-        ) || attribution_json || case when enum_value is null then '{}'::jsonb else jsonb_build_object('enum_value', enum_value) end
-      );
+          'reverted_by', history_row.reversal[1]
+        ) || attribution_json || case when enum_value is null then '{}'::jsonb else jsonb_build_object('enum_value', enum_value) end;
+      if not changes_only then
+        entries_json := entries_json || jsonb_build_array(entry);
+        continue;
+      end if;
+
+      -- Rows arrive in effective order. Reconstruct the predecessor visible at
+      -- publication, skipping later backfills and already reversed versions.
+      -- An inherited image points to its original change, even when a later
+      -- correction now sits between the two on the effective timeline.
+      prior := cardinality(image_orders);
+      while prior > 0 and (image_orders[prior] > history_row.causal_order
+          or undo_orders[prior] <= history_row.causal_order) loop
+        prior := prior - 1;
+      end loop;
+      origin_index := image_origins[prior];
+      -- A missing relation list reads as []. An untouched record (including
+      -- one created before this relation existed) did not establish a value.
+      previous_value := coalesce(origins[origin_index]->'value', case when requested_kind = 'many_relation'
+        then '{"type":"relation_list","value":[]}'::jsonb else 'null'::jsonb end);
+      if entry->'value' <> previous_value then
+        entry := entry || jsonb_build_object('previous_value', previous_value, 'applied_order', history_row.causal_order);
+        origins := array_append(origins, entry);
+        origin_index := cardinality(origins);
+        entries_json := jsonb_build_array(entry) || entries_json;
+        if jsonb_array_length(entries_json) > requested_limit then
+          incomplete := true;
+          entries_json := entries_json - (-1);
+        end if;
+      end if;
+      image_orders := array_append(image_orders, history_row.causal_order);
+      undo_orders := array_append(undo_orders, history_row.reversal[2]);
+      image_origins := array_append(image_origins, origin_index);
+      if history_row.stage = 'mainline' then active_origin := origin_index; end if;
     end loop;
   end loop;
+  if changes_only then
+    return jsonb_build_object('ok', true, 'data', jsonb_build_object(
+      'changes', entries_json, 'incomplete', incomplete, 'origin', origins[active_origin]));
+  end if;
   return jsonb_build_object('ok', true, 'data', entries_json);
 exception when others then
   return jsonb_build_object('ok', false, 'error', kernel_read_error_envelope(sqlstate, sqlerrm));

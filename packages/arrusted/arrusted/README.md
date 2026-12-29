@@ -696,6 +696,42 @@ versions. If the price is already present at the start of the window or its
 predecessor is withheld, report its origin as unknown. The limit counts
 record versions (default 50, maximum 100), not changes to a particular field.
 
+To explain a stored field, use `fieldHistory` from a server handler with the
+signed-in reader's context. After upgrading, compile and migrate first.
+
+```ts
+const { origin, changes, incomplete } = await ops.product.fieldHistory({
+  id: product.id, field: "price", asOf, limit: 3,
+});
+```
+
+Use `origin` to explain the value on the selected date. It can differ from
+`changes[0]` after a backfill or reversal. Show the effective date alongside
+`applied_at` (when it was recorded). Only show a name or source when the
+application can resolve it for this reader. A source reference can identify
+a run, without granting access to its evidence. An inaccessible historical
+snapshot can deny the entire request. Keep the value visible if the reader
+can read it and show “History unavailable” in the explanation.
+
+`changes` contains actual changes, latest effective date first, with
+`previous_value`, `value` and `applied_order`. A clear has a null value for a scalar or an empty list for a relation list.
+Mark reverted entries and show “Older changes omitted” when `incomplete`
+is true. The limit counts changes (default 50, maximum 100).
+
+For a clickable price, load the explanation only when opened. In this client
+example, the app's `loadPriceExplanation` calls that handler and returns
+formatted text scoped to the reader. Key it by record, date and version.
+
+```tsx
+<ExplainedValue
+  key={JSON.stringify([product.id, asOf, product.$version])}
+  label="Explain this price"
+  content={() => loadPriceExplanation(product.id, asOf)}
+>
+  {formattedPrice}
+</ExplainedValue>
+```
+
 ## Typed Drafts & Agent Runs
 
 The generated data client supports typed draft staging and review without raw kernel calls on both policy-absent and policy-enabled schemas. Pass `sourceRef` on `runtime.dataContext({ actorId, sourceKind: "agent", sourceRef: run.run_id, authorize })` so every write through that context (`create`, `update`, `delete`, and `apply`) carries the agent run reference automatically (a per-call `sourceRef` in `WriteOptions` overrides it):

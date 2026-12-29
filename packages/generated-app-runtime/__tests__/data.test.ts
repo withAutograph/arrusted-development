@@ -2813,3 +2813,138 @@ test("recentActivity finds one agent run behind 100 newer changes", async () => 
   expect(await reviewer.drafts.recentActivity({ ...filter, statuses: ["draft"] })).toEqual([]);
   await expect(reviewer.drafts.recentActivity({ sourceRef: " " })).rejects.toThrow("sourceRef");
 }, 30_000);
+
+test("field history changes preserve the author through 101 unrelated updates and a backfill", async () => {
+  const first = await operations.asset.create(
+    { title: "History bicycle", cost: "125" },
+    { ...options("bike-opening"), sourceRef: "receipt-1" },
+  );
+  const [bike] = await operations.asset.list({
+    asOf,
+    where: [{ field: "title", op: "eq", value: "History bicycle" }],
+  });
+  const id = bike!.id;
+  const other = createOperations(
+    runtime.dataContext({ actorId: "test", sourceKind: "human", authorize: async () => {} }),
+  );
+  const later = "2026-11-01";
+  for (let i = 0; i < 101; i++)
+    await other.asset.update(
+      id,
+      { title: "Updated bicycle " + i },
+      { effectiveStart: later, idempotencyKey: "bike-title-" + i },
+    );
+  const read = (date: string, limit = 1) =>
+    other.asset.fieldHistory({ id, field: "cost", asOf: date, limit });
+  const original = await read(later);
+  expect(original.incomplete).toBe(false);
+  expect(original.changes).toEqual([original.origin]);
+  expect(original.origin).toMatchObject({
+    change_set_id: first.id,
+    actor_id: "test-reviewer",
+    source_ref: "receipt-1",
+    value: { value: "125" },
+    previous_value: null,
+  });
+  const retro = await other.asset.update(
+    id,
+    { cost: "135" },
+    { effectiveStart: "2026-10-01", idempotencyKey: "bike-retro" },
+  );
+  const october = await read("2026-10-10");
+  expect(october.origin).toMatchObject({
+    change_set_id: retro.id,
+    previous_value: { value: "125" },
+    value: { value: "135" },
+    actor_id: "test",
+  });
+  expect(october.origin!.applied_order).toBeGreaterThan(original.origin!.applied_order);
+  expect(october.incomplete).toBe(true);
+  const november = await read(later, 5);
+  expect(november.changes.map((c) => c.change_set_id)).toEqual([retro.id, first.id]);
+  expect(november.origin?.change_set_id).toBe(first.id);
+  expect((await read(asOf)).incomplete).toBe(false);
+  const clear = await other.asset.update(
+    id,
+    { cost: null },
+    { effectiveStart: later, idempotencyKey: "bike-clear" },
+  );
+  expect((await read(later)).origin).toMatchObject({
+    change_set_id: clear.id,
+    previous_value: { value: "125" },
+    value: null,
+  });
+  await operations.drafts.revert(clear.id, {
+    idempotencyKey: "bike-undo",
+    notes: "Correct the price",
+  });
+  const reversed = await read(later);
+  expect(reversed.changes[0]).toMatchObject({ change_set_id: clear.id, stage: "reverted" });
+  expect(reversed.origin?.change_set_id).toBe(first.id);
+  await other.asset.update(
+    id,
+    { cost: "144" },
+    { effectiveStart: later, idempotencyKey: "bike-new-price" },
+  );
+  expect((await read(later)).origin).toMatchObject({
+    previous_value: { value: "125" },
+    value: { value: "144" },
+  });
+}, 30000);
+
+test("field history changes order a reverted edit and deletion before the next same-day edit", async () => {
+  const initial = await operations.asset.create(
+    { title: "Small run", cost: "125" },
+    options("mixed-initial"),
+  );
+  const [row] = await operations.asset.list({
+    asOf,
+    where: [{ field: "title", op: "eq", value: "Small run" }],
+  });
+  const id = row!.id;
+  const mixed = await operations.apply({
+    ...options("mixed-write"),
+    writes: [
+      operations.asset.writes.update(id, { cost: "135" }),
+      operations.asset.writes.delete(id),
+    ],
+  });
+  const read = async () =>
+    await operations.asset.fieldHistory({ id, field: "cost", asOf, limit: 1 });
+  expect((await read()).origin).toBeNull();
+  await operations.drafts.revert(mixed.id, { idempotencyKey: "unmixed", notes: "Restore" });
+  expect((await read()).origin?.change_set_id).toBe(initial.id);
+  const last = await operations.asset.update(id, { cost: "150" }, options("last-write"));
+  const h = await read();
+  expect(h.origin?.change_set_id).toBe(last.id);
+  expect(h.changes[0]?.change_set_id).toBe(last.id);
+});
+
+test("field history changes reject an empty date before querying", async () => {
+  const reader = withKernelResponses({});
+  const input = { id: randomUUID(), asOf: "" };
+  await expect(reader.asset.history(input)).rejects.toThrow("expected calendar date");
+  await expect(reader.asset.fieldHistory({ ...input, field: "cost" })).rejects.toThrow(
+    "expected calendar date",
+  );
+});
+
+test("field history changes do not credit a missing relation list to the record creator", async () => {
+  const product = operations.asset.writes.create({ title: "Sample" });
+  const group = operations.category.writes.create({ name: "Unassigned" });
+  await operations.apply({ ...options("unassigned"), writes: [product, group] });
+  const id = group.recordId;
+  const read = () => operations.category.fieldHistory({ id, field: "relatedAssets", asOf });
+  expect(await read()).toEqual({ origin: null, changes: [], incomplete: false });
+  const assigned = await operations.category.update(
+    id,
+    { relatedAssets: [{ type: "record_id", value: product.recordId }] },
+    options("assign"),
+  );
+  const cleared = await operations.category.update(id, { relatedAssets: null }, options("unlink"));
+  const empty = { type: "relation_list", value: [] };
+  const result = await read();
+  expect(result.changes.map((change) => change.change_set_id)).toEqual([cleared.id, assigned.id]);
+  expect(result.changes[1]?.previous_value).toEqual(empty);
+  expect(result.origin).toMatchObject({ value: empty, previous_value: result.changes[1]?.value });
+});
