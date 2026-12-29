@@ -18,6 +18,10 @@
   "dependencies": {
     "@better-auth/cimd": "catalog:",
     "@better-auth/oauth-provider": "catalog:",
+    "ag-charts-community": "catalog:",
+    "ag-charts-react": "catalog:",
+    "ag-grid-community": "catalog:",
+    "ag-grid-react": "catalog:",
     "arrusted": "workspace:*",
     "better-auth": "catalog:",
     "next": "catalog:",

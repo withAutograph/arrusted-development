@@ -180,6 +180,10 @@ function buildStarterPackageJson(packageName: string, arrustedRange: string): st
     dependencies: {
       "@better-auth/cimd": "^1.7.30",
       "@better-auth/oauth-provider": "^1.7.30",
+      "ag-charts-community": "14.1.0",
+      "ag-charts-react": "14.1.0",
+      "ag-grid-community": "33.3.0",
+      "ag-grid-react": "33.3.0",
       arrusted: arrustedRange,
       "better-auth": "^1.7.30",
       next: "^16.5.1",

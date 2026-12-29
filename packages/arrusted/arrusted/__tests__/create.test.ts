@@ -99,6 +99,14 @@ describe("arrusted create", () => {
     };
     expect(pkg.name).toBe("two-shop-bakery-tracker");
     expect(pkg.dependencies.arrusted).toMatch(/^\^\d+\.\d+\.\d+/);
+    expect(pkg.dependencies).toMatchObject({
+      "ag-charts-community": "14.1.0",
+      "ag-charts-react": "14.1.0",
+      "ag-grid-community": "33.3.0",
+      "ag-grid-react": "33.3.0",
+    });
+    expect(pkg.dependencies).not.toHaveProperty("ag-charts-enterprise");
+    expect(pkg.dependencies).not.toHaveProperty("ag-grid-enterprise");
     expect(pkg.devDependencies["@types/bun"]).toBeTruthy();
 
     // Standalone tsconfig.json without monorepo extends, with explicit node + bun types for TS7.

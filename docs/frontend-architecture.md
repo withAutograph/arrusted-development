@@ -312,10 +312,11 @@ in app-local stories.
 
 ## Editable Row-Version Grid Module
 
-**Decision:** the editable row-version grid is hosted on AG Grid Enterprise
-inside the `packages/modules/editable-grid/` library module. Apps mount the
-grid via `<EditableRowVersionGrid>` from `@modules/editable-grid` and never
-import `ag-grid-*` directly.
+**Decision:** the editable row-version grid is hosted on AG Grid inside the
+`packages/modules/editable-grid/` library module. Apps mount the grid via
+`<EditableRowVersionGrid>` from `@modules/editable-grid`. Consumer apps own the
+matching version pins for Grid and standalone Charts. See the
+[package installation guide](../packages/arrusted/arrusted/README.md#pin-grid-and-charts-in-the-app).
 
 The library owns:
 
