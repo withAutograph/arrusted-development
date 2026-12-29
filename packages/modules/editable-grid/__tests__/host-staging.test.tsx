@@ -78,6 +78,7 @@ type Sinks = Pick<HostStaging, "onStage" | "onRevert" | "onPaste">;
 
 function mount(options: {
   rows?: VisibleRecord[];
+  schema?: Schema;
   pending: HostStagedCell[];
   sinks: Sinks;
   fieldOverrides?: FieldOverrides;
@@ -89,6 +90,7 @@ function mount(options: {
   let controller: ReturnType<typeof useEditableRowVersionGridPreview>["controller"] | null = null;
   let setPending: (next: HostStagedCell[]) => void = () => {};
   let setRows: (next: VisibleRecord[]) => void = () => {};
+  let setModelId: (next: string) => void = () => {};
   type NoteGetter = (rowKey: string, fieldId: string) => CellNote | undefined;
   let setCellNote: (next: NoteGetter | undefined) => void = () => {};
   let columnDefs: unknown = null;
@@ -97,17 +99,19 @@ function mount(options: {
   function Harness() {
     const [rows, updateRows] = useState(options.rows ?? ROWS);
     setRows = updateRows;
+    const [modelId, updateModelId] = useState("widget");
+    setModelId = updateModelId;
     const [pending, update] = useState(options.pending);
     setPending = update;
     const [cellNote, updateNote] = useState(() => options.cellNote);
     setCellNote = (next) => updateNote(() => next);
     const grid = useEditableRowVersionGridPreview({
-      modelId: "widget",
+      modelId,
       asOf: "2026-10-19",
       scope: { appId: "demo", customerId: "demo" },
       rows,
-      schema: SCHEMA,
-      model: "widget",
+      schema: options.schema ?? SCHEMA,
+      model: modelId,
       fieldOverrides: options.fieldOverrides,
       relationOptionsByModel: OPTIONS,
       hostStaging: { pending, ...options.sinks, trackActiveEdit: options.trackActiveEdit },
@@ -136,6 +140,7 @@ function mount(options: {
     columnDefs: () => columnDefs,
     onCellClicked,
     setRows: (next: VisibleRecord[]) => act(() => setRows(next)),
+    setModelId: (next: string) => act(() => setModelId(next)),
     setPending: (next: HostStagedCell[]) => act(() => setPending(next)),
     setCellNote: (next: NoteGetter | undefined) => act(() => setCellNote(next)),
   };
@@ -151,6 +156,55 @@ function pasteInto(target: HTMLElement, content: string) {
 }
 
 describe("host-owned staging", () => {
+  it("validates the first paste on mount and after a model change with stable options", async () => {
+    const onPaste = vi.fn(() => ({ ok: true as const }));
+    const validate = vi.fn(() => ({ ok: false as const, message: "Reserved label." }));
+    const grid = mount({
+      schema: {
+        ...SCHEMA,
+        models: [...SCHEMA.models, { ...SCHEMA.models[0]!, id: "other_widget" }],
+      },
+      pending: [],
+      fieldOverrides: { label: { validate } },
+      sinks: { onStage: vi.fn(), onRevert: vi.fn(), onPaste },
+    });
+
+    const expectRejectedPaste = async () => {
+      await waitFor(() => expect(cell("w-1", "label")).toHaveTextContent("Alpha"));
+      act(() => grid.api().setFocusedCell(0, "label"));
+      expect(pasteInto(cell("w-1", "label"), "Reserved")).toBe(false);
+      expect(validate).toHaveBeenCalledExactlyOnceWith(
+        text("Reserved"),
+        expect.objectContaining({ fieldId: "label" }),
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent("Paste row 1: Reserved label.");
+      expect(onPaste).not.toHaveBeenCalled();
+    };
+
+    await expectRejectedPaste();
+    validate.mockClear();
+    grid.setModelId("other_widget");
+    await expectRejectedPaste();
+  });
+
+  it("treats a parser's blank text as a clear before validating required paste destinations", async () => {
+    const onPaste = vi.fn(() => ({ ok: true as const }));
+    const grid = mount({
+      rows: [...ROWS, { ...ROWS[0], record_id: "w-3", values: { name: text("East") } }],
+      pending: [],
+      fieldOverrides: { name: { parsePaste: text } },
+      sinks: { onStage: vi.fn(), onRevert: vi.fn(), onPaste },
+    });
+    await waitFor(() => expect(cell("w-3", "name")).toHaveTextContent("East"));
+    act(() => grid.api().setFocusedCell(0, "name"));
+
+    expect(pasteInto(cell("w-1", "name"), "West\n   \nEast")).toBe(false);
+    expect(onPaste).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Paste row 2: This field can't be cleared.",
+    );
+  });
+
   it.each([
     { fieldId: "label", label: "Label", draft: text("typed"), pasted: text("Pasted") },
     {

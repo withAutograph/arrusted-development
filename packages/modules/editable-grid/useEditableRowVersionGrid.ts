@@ -469,11 +469,9 @@ function useEditableRowVersionGridCore(
   );
 
   // Registry of per-field validators keyed by fieldId. Populated as a side
-  // effect of `fieldSetter` / `fieldSetterFromValue` factory calls (schema
-  // column construction invokes them, so the registry is repopulated on
-  // every render where the column config rebuilds — fields without an
-  // `options.validate` are explicitly cleared so a previous render's
-  // validator can't haunt the registry after the column drops it).
+  // effect of `fieldSetter` / `fieldSetterFromValue` factory calls. Each
+  // column build clears the registry before invoking the factories, so only
+  // validators for the current columns remain.
   //
   // Side-effect-during-render note: writing to `validatorsRef.current` from
   // inside the factory runs during React's render phase. Strict-mode double-
@@ -655,7 +653,6 @@ function useEditableRowVersionGridCore(
     setAtomicSubmitting(false);
     clear();
     setInvalidCells(EMPTY_INVALID_CELLS);
-    validatorsRef.current!.clear();
     setLastSaveOutcome(EMPTY_SAVE_OUTCOME);
     setActiveBulkFilter(null);
     setShowChangesOnly(false);
@@ -1506,6 +1503,7 @@ function useEditableRowVersionGridCore(
 
   const readOnlyRows = rowReadOnly !== undefined;
   const columnDefs = useMemo(() => {
+    validatorsRef.current!.clear();
     const built = columnSchema
       ? buildSchemaColumnDefs(ctx, columnSchema, model, schemaBuildOptions)
       : EMPTY_COLUMN_DEFS;

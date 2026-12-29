@@ -824,6 +824,7 @@ export function parseColumnPasteValue(
   if (value == null) return value;
   const type = field.type === "iso_country" || field.type === "iso_currency" ? "text" : field.type;
   if (value.type !== type) return undefined;
+  if (value.type === "text" && value.value.trim() === "") return null;
   if (
     value.type === "text" &&
     override?.valueOptions &&
