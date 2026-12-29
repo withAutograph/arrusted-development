@@ -7,9 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] — Prepared for verification, unpublished
+
+### Upgrading from 0.4.0
+- Recompile and migrate on a database copy first to install the updated activity filter. Review the [upgrade notes](packages/arrusted/arrusted/README.md#upgrading-from-040-to-041) for existing starter files, custom grids and forms.
+
+### Added
 - Set `APP_TIME_ZONE` to share one calendar day across starter views, Canvas, connected agents and background imports. Existing dates stay unchanged.
-- Custom grids can detect incomplete results with `useRecordReads().truncated`. Changing the table, date or client hides the previous view's rows while the new one loads. Invalid calendar dates now return HTTP 400.
-- Filter `drafts.recentActivity` by `sourceRef` before applying the result limit. Recompile and migrate to install the updated database function.
+- Filter `drafts.recentActivity` by `sourceRef` before applying the result limit so newer, unrelated activity cannot hide a run's changes.
+- Custom grids can detect incomplete results with `useRecordReads().truncated`.
+
+### Fixed
+- Changing the table, date or client hides the previous grid's rows while the new view loads. The records route returns HTTP 400 for invalid calendar dates.
+- Named checkboxes submit their configured values and named relation pickers submit selected keys as JSON. Both `cells` and `renderCell` now use the table's `nullLabel` for missing or empty values.
+
+### Documentation
+- Clarified how to retry an agent write, correct evidence in a draft and identify field changes in record history.
 
 ## [0.4.0] - 2026-12-28
 

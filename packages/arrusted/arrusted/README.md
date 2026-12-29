@@ -4,7 +4,7 @@ Unified runtime, schema compiler CLI, authentication helpers, and UI components 
 
 ## Install
 
-Examples use 0.4.0 unless marked unreleased.
+This guide describes the 0.4.1 package. See [Upgrading from 0.4.0](#upgrading-from-040-to-041) for existing apps.
 
 You need
 
@@ -14,10 +14,10 @@ You need
 - PostgreSQL client tools (`psql`, `pg_dump`, and `pg_restore`) at least as new as your server for local restore points and undo (auto-resolved from `PATH` or standard versioned directories such as `/opt/homebrew/opt/postgresql@<major>/bin` and `/usr/lib/postgresql/<major>/bin`).
 - An Apple silicon Mac or x64 Linux for the prebuilt `schema-compiler` and `cue` binaries. They install automatically through `@arrusted/cli-darwin-arm64` and `@arrusted/cli-linux-x64`. On another platform, set `ARRUSTED_SCHEMA_COMPILER_BIN` and `ARRUSTED_CUE_BIN` to your own builds.
 
-Start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
+Once 0.4.1 is on npm, start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
 
 ```bash
-bunx arrusted@0.4.0 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
+bunx arrusted@0.4.1 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
 ```
 
 It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`. Then follow [the first sign-in steps](#sign-in-as-the-first-approver).
@@ -370,7 +370,7 @@ The grid needs one set of columns for all rows. It uses fields
 readable on every row. If all read grants have conditions, it uses the
 fields shared across those conditions. The database still checks each row. Use the generated data client for more specific projections.
 
-**Custom grid completeness (unreleased).** `recordsGET` requires a real calendar date in `as_of`. It returns an array
+**Custom grid completeness.** `recordsGET` requires a real calendar date in `as_of`. It returns an array
 and sets `X-Arrusted-Truncated: true` when more rows match than fit the
 limit (5,000 by default). Request `include_truncation=true` for
 `{ records, truncated }` instead. The `useRecordReads` hook from `arrusted/ui`
@@ -429,7 +429,7 @@ review, and CSV imports. See the [worked example](https://github.com/withAutogra
 | --- | --- |
 | `arrusted` | Core runtime, compiler, migration, and restore-point APIs |
 | `arrusted/server` | Server runtime (`createGeneratedAppRuntime`, `createPostgresDataContext`, `KernelFailure`, `verifyCheckedRelease`, `setupGeneratedAppLocal`, `installGeneratedAppRuntime`) |
-| `arrusted/calendar` | Browser and server helper for the workspace calendar day (unreleased) |
+| `arrusted/calendar` | Browser and server helper for the workspace calendar day |
 | `arrusted/data` | Typed data client, including `createDataClient`, `CorrectDraftInput`, `DraftCorrection`, `DraftCorrectionResolution`, and `getDraftCorrectionConflicts` |
 | `arrusted/routes` | Next.js CRUD & `/api/apply` route handlers (`createAppRoutes`, `gridSchema`) |
 | `arrusted/next` | Next.js integration helpers (`nextAppConfig`) |
@@ -481,7 +481,7 @@ import { DataTable } from "arrusted/ui";
 />
 ```
 
-Omit a cell override to render the row value. In the next release, both
+Omit a cell override to render the row value. Both
 `cells` and `renderCell` use the configured `nullLabel` for `null`, `undefined`
 and `""`. Use `<></>` for a deliberate blank. Zero and links render as supplied.
 
@@ -520,7 +520,7 @@ including handlers passed through a props spread. When both callbacks are
 supplied, the field sends the React event to `onChange` and the value to
 `onValueChange`.
 
-### Native form values (unreleased)
+### Native form values
 
 Give related checkboxes the same `name` and distinct string `value` props.
 Read the checked, enabled values with `formData.getAll(name)`. Without a
@@ -734,7 +734,7 @@ agent and recording actor can retry the same writer's request on the same
 schema revision. The caller still needs permission. A successful retry
 returns the original receipt and keeps the original run in history.
 
-**Find changes from one run (unreleased).** After updating the package,
+**Find changes from one run.** After updating the package,
 recompile and migrate the app so the database also knows the filter.
 
 ```ts
@@ -813,7 +813,7 @@ for batching behavior on text and numeric match keys.
 - **Advisory rules.** A constraint with `authority: "advisory"` is metadata for your app to read. The database does not evaluate it, and a write that breaks it succeeds. Use `authority: "authoritative"` for a rule that must hold.
 - **Timeouts.** The built-in PostgreSQL context allows 10 seconds per statement and 5 seconds to wait for a lock. A custom data context sets its own limits. If a write times out, retry with the same idempotency key and input. Only choose smaller submissions if they may succeed independently.
 
-## Which day is today? (unreleased)
+## Which day is today?
 
 In new starters, set `APP_TIME_ZONE` on the server to an IANA name such as
 `America/New_York`. Restart the app after changing it. At 8 pm in New York
@@ -838,6 +838,24 @@ The helper uses the local calendar if called without a zone. Unconfigured
 starter browsers use their own day and server tools use UTC. An invalid
 zone throws instead of silently shifting a date. Explicit dates, saved
 sessions and audit timestamps are unchanged.
+
+## Upgrading from 0.4.0 to 0.4.1
+
+1. Back up the database and rehearse on a copy. Install `arrusted@0.4.1`,
+   then run the app's installed `arrusted compile` and `arrusted migrate`.
+   This regenerates the client and installs the SQL function that filters
+   `drafts.recentActivity` by `sourceRef` before applying the limit.
+   Check a known run with newer activity from a different run.
+2. To share a [workspace calendar](#which-day-is-today), pass the configured
+   zone through your existing app. Updating the package leaves your starter
+   files and stored dates unchanged.
+3. Check custom grids with a result larger than the row limit. Show full
+   totals only after a successful read with `truncated === false`. Pass a
+   valid calendar date in `as_of` to avoid an HTTP 400 response.
+4. Review [native form values](#native-form-values) and remove duplicate
+   hidden inputs for named checkboxes or relation pickers. In `DataTable`,
+   use `<></>` for a deliberately blank cell. An empty string now shows
+   `nullLabel` in both `cells` and `renderCell`.
 
 ## Upgrading from 0.3.0 to 0.4.0
 

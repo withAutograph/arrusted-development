@@ -6,9 +6,13 @@
 
 ---
 
-## Current State (`0.4.0` Published)
+## Current State (`0.4.0` Published, `0.4.1` In Repository)
 
-See the [quick start](../README.md#quick-start) to create an app or the
+The repository packages are prepared for verification at `0.4.1` and remain unpublished.
+See the [0.4.1 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-040-to-041)
+before testing on a copy of an existing app.
+
+See the [quick start](../README.md#quick-start) to create an app with `0.4.0` or the
 [source setup](../README.md#working-from-source) to run from this checkout.
 For existing apps, see the [0.4 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-030-to-040)
 and [changelog](../CHANGELOG.md).
