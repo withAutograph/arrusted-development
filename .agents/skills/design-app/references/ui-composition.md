@@ -1,9 +1,36 @@
 # Compose a page with Arrusted UI
 
-Import the components below from `arrusted/ui`. The starter's global
+Unless noted, import these components from `arrusted/ui`. The starter's global
 `app/styles.css` already includes `@import "arrusted/ui/styles.css";`. Reuse the
 shared variants and tokens. Put interactive state and callbacks in a client
 component within the section.
+
+## Choose by task
+
+| Task | Start with |
+| --- | --- |
+| Compare records | `DataTable` for a list, `OperationalDataTable` for a working table. Exclude subtotal rows from footer totals. |
+| Filter and return later | `FilterToolbar`, `TableControls`, `TableViewManager`. The app supplies saved-view storage. |
+| Work through a queue | `RecordListDetailLayout`, `RecordList`, `RecordDetailPanel`. See the example below. |
+| Navigate relationships | `JumpPalette`, `RelatedRecords`, `RelationNavigatorComposition`, `RelationGraph`. Carry the selected day into related reads. |
+| Edit many records | Use Canvas for shared staging and Review. For a custom grid, choose the tier for `EditableRowVersionGrid` and connect authorized writes. |
+| Move cards between stages | `KanbanBoard` with `onMoveCard`. `applyKanbanMove` updates local state. Persist the change through the app’s write path. |
+| Make a decision | `ReviewWorkspace`, `DecisionCard`, `FloatingDecisionBar`. Use `DraftReviewSurface` for Arrusted proposals. |
+| Explain a value | `ExplainedValue` for evidence on demand, `ActivityFeedComposition` for a sequence of changes. |
+| Explore a measure | `KpiCard`, `BreakdownChart`, `CombinedBarLineChart`, `ScatterChart`, `StackedTimelineChart`. Use the same date and filters for the details. |
+
+For nested groups and totals, `GroupedGrid` and `bootstrapAdvancedGrid` come from
+`arrusted/ui/grid-advanced` and require AG Grid Enterprise. Check the app's
+dependencies before choosing this route. Never present one page as the full total.
+
+## Follow a record
+
+Clicking a chart segment for overdue requests should open its filtered list.
+Once someone chooses a row, keep a compact label beside the view controls,
+such as **North Pier · Building B**. Use the record ID for selection, highlight
+the same row on return and preserve filters and scroll position. If the date
+changes, refresh the label with fields the reader can see on that day. Clear
+unavailable details when the record leaves scope.
 
 ## Review records
 
