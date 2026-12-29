@@ -10,7 +10,11 @@ import type {
 
 import type { VisibleRecord } from "@contracts";
 
-import { EDITABLE_CELL_CLASS_RULES, EditableRowVersionGrid } from "./EditableRowVersionGrid";
+import {
+  EDITABLE_CELL_CLASS_RULES,
+  EditableRowVersionGrid,
+  GridPasteFeedback,
+} from "./EditableRowVersionGrid";
 import { isAdvancedGridBootstrapped, isBasicGridBootstrapped } from "./grid-state";
 import { isMetaRow } from "./row-meta-model";
 import { RowMetaRowRenderer, type MetaRowMarker } from "./row-meta-row";
@@ -115,7 +119,8 @@ export function TieredEditableRowVersionGrid(props: TieredEditableRowVersionGrid
       data-grid="editable-row-version"
       data-grid-mode={surfaceProps.mode}
       data-grid-analytics="basic"
-      className="h-full w-full"
+      className={surfaceProps.onColumnPaste ? "arrusted-grid-paste h-full w-full" : "h-full w-full"}
+      onPasteCapture={surfaceProps.onColumnPaste}
     >
       <AgGridReact<VisibleRecord | MetaRowMarker>
         theme={isEditMode ? AgGridTheme : AgGridReadTheme}
@@ -153,6 +158,7 @@ export function TieredEditableRowVersionGrid(props: TieredEditableRowVersionGrid
             : undefined
         }
       />
+      <GridPasteFeedback message={surfaceProps.columnPasteError} />
     </div>
   );
 }

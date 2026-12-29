@@ -593,6 +593,26 @@ Pass `highlightEditableCells` on `EditableRowVersionGrid` for an outline on
 editable cells. It follows the current mode, column editability and row
 locks. Pass `singleClickEdit` to open editors with one click.
 
+### Host-managed column paste
+
+Supply `hostStaging.onPaste` to enable one-column plain-text paste in the Basic
+and Advanced grids. Paste starts at the focused cell and follows the displayed
+row order, including any sort or filter. It accepts LF or CRLF with an optional
+trailing newline. In a text or number editor, paste replaces the whole value.
+
+The grid checks every destination and runs the existing field validators before
+calling `onPaste` once. It parses text, decimal numbers and booleans by default.
+For other types or app-specific formats, set `fieldOverrides[fieldId].parsePaste`
+to return a tagged `FieldValue`, `null` to clear, or `undefined` to reject the
+paste. The parser can read the row with its current pending values and should
+have no side effects.
+
+`onPaste` receives the ordered cells with the same shape and original
+`baseVersion` as `onStage`. Synchronously stage all of them in the host's
+pending store and return `{ ok: true }`, or leave the store as it was and return
+`{ ok: false, message }`. Pass the staged cells back through `pending` and use
+the usual Revert, Discard or Save flow.
+
 ### Native form values
 
 Give related checkboxes the same `name` and distinct string `value` props.

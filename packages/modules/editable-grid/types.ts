@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ClipboardEventHandler, ReactNode } from "react";
 import type {
   CellEditingStartedEvent,
   CellEditingStoppedEvent,
@@ -281,6 +281,8 @@ export type HostStagedCell = {
   settling?: boolean;
 };
 
+export type HostCellEdit = Pick<HostStagedCell, "rowKey" | "fieldId" | "value" | "baseVersion">;
+
 // Host-owned staging. When set, the grid keeps no edit buffer of its own:
 // `pending` is the host's pending set, rendered as dirty cells (dirty glyph,
 // "was …", revert), and every validated cell edit or revert is handed to the
@@ -296,13 +298,9 @@ export type HostStaging = {
   // May return the stage's promise: until it settles (or `pending` shows the
   // value), the grid treats the edit as the cell's value, so an edit back to
   // the shown value is still handed over.
-  onStage: (edit: {
-    rowKey: string;
-    fieldId: FieldId;
-    value: FieldValue | null;
-    /** Original record version for the host's conditional write. */
-    baseVersion?: RecordId;
-  }) => void | Promise<unknown>;
+  onStage: (edit: HostCellEdit) => void | Promise<unknown>;
+  /** Opt in to column paste. Stage the entire batch synchronously or return a reason. */
+  onPaste?: (edits: readonly HostCellEdit[]) => { ok: true } | { ok: false; message: string };
   onRevert: (cell: { rowKey: string; fieldId: FieldId }) => void;
 };
 
@@ -415,6 +413,10 @@ export type EditableRowVersionGridSurfaceProps = {
       | CellEditingStartedEvent<VisibleRecord | MetaRowMarker>
       | CellEditingStoppedEvent<VisibleRecord | MetaRowMarker>,
   ) => void;
+  /** @internal Host-owned column paste. */
+  onColumnPaste?: ClipboardEventHandler<HTMLDivElement>;
+  /** @internal The current paste rejection, announced beside the grid. */
+  columnPasteError?: string | null;
   isFullWidthRow: (params: IsFullWidthRowParams<VisibleRecord | MetaRowMarker>) => boolean;
   fullWidthCellRendererParams: {
     effectiveDateReadOnly?: boolean;

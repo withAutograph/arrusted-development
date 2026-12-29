@@ -26,13 +26,17 @@ try {
         const pageErrors = [];
         page.on("pageerror", (error) => pageErrors.push(error.message));
         const url = server.resolvedUrls.local[0];
-        await page.goto(new URL(fixture + (tier === "advanced" ? "?advanced" : ""), url).href, {
+        const fixtureUrl = new URL(fixture + (tier === "advanced" ? "?advanced" : ""), url);
+        await page.goto(fixtureUrl.href, {
           waitUntil: "domcontentloaded",
           timeout: 120_000,
         });
         await checkToolbar(page);
         await page.reload({ waitUntil: "domcontentloaded" });
         await checkBaseVersion(page);
+        fixtureUrl.searchParams.set("paste", "");
+        await page.goto(fixtureUrl.href, { waitUntil: "domcontentloaded" });
+        await checkColumnPaste(page);
         assert.deepEqual(pageErrors, []);
         console.log(`Hosted editor in ${tier}: passed`);
       } finally {
@@ -301,4 +305,88 @@ async function checkBaseVersion(page) {
   await saves.filter({ hasText: '"baseVersion":"Bravo-v1+++"' }).waitFor();
   await quantity.filter({ hasText: /^43$/ }).waitFor();
   assert.equal(JSON.parse(await saves.textContent())[1][0].baseVersion, "Bravo-v1+++");
+}
+
+async function checkColumnPaste(page) {
+  const cell = (row, field = "quantity") => page.locator(`[row-id="${row}"] [col-id="${field}"]`);
+  const input = page.getByRole("textbox", { name: "Quantity", exact: true });
+  const pastes = page.getByRole("status", { name: "Pastes", exact: true });
+  const quantityHeader = page.locator('.ag-header-cell[col-id="quantity"]');
+  const paste = (target, text) =>
+    target.evaluate((element, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      return element.dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        }),
+      );
+    }, text);
+
+  await quantityHeader.getByText("Quantity", { exact: true }).click();
+  await quantityHeader.getByText("Quantity", { exact: true }).click();
+  await page.locator('.ag-header-cell[col-id="name"] .ag-header-cell-filter-button').click();
+  const filter = page.locator('.ag-filter input[type="text"]').first();
+  await filter.focus();
+  assert.equal(await paste(filter, "a"), true);
+  assert.equal(await pastes.textContent(), "[]");
+  await filter.fill("a");
+  await filter.press("Escape");
+  await cell("Locked").waitFor({ state: "detached" });
+  await page.waitForFunction(() => {
+    const row = (id) => document.querySelector(`.ag-center-cols-container [row-id="${id}"]`);
+    return (
+      Number(row("Alpha")?.getAttribute("aria-rowindex")) <
+      Number(row("Bravo")?.getAttribute("aria-rowindex"))
+    );
+  });
+
+  await cell("Alpha").click();
+  await input.evaluate((element) => element.setSelectionRange(1, 1));
+  assert.equal(await paste(input, "12\r\n34\r\n"), false);
+  await input.waitFor({ state: "detached" });
+  await pastes.filter({ hasText: '"baseVersion":"Bravo-v1"' }).waitFor();
+  assert.deepEqual(JSON.parse(await pastes.textContent()), [
+    [
+      {
+        rowKey: "Alpha",
+        fieldId: "quantity",
+        value: { type: "number", value: "12" },
+        baseVersion: "Alpha-v1",
+      },
+      {
+        rowKey: "Bravo",
+        fieldId: "quantity",
+        value: { type: "number", value: "34" },
+        baseVersion: "Bravo-v1",
+      },
+    ],
+  ]);
+
+  // Staged values can change the edited column's current sort order.
+  const firstQuantity = page.locator(
+    '.ag-center-cols-container [row-index="0"] [col-id="quantity"]',
+  );
+  await firstQuantity.click();
+  await input.fill("18");
+  assert.equal(await paste(input, "25\n101"), false);
+  await page
+    .getByRole("alert")
+    .filter({ hasText: "Paste row 2: Quantity exceeds the row limit." })
+    .waitFor();
+  assert.equal(await input.inputValue(), "18");
+  assert.equal(JSON.parse(await pastes.textContent()).length, 1);
+  await input.press("Escape");
+  await cell("Bravo").filter({ hasText: /34/ }).waitFor();
+
+  await cell("Alpha").hover();
+  await cell("Alpha").getByRole("button", { name: "Revert" }).click();
+  await cell("Alpha").filter({ hasText: /^30$/ }).waitFor();
+  assert.match(await cell("Bravo").textContent(), /34/);
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await cell("Bravo").filter({ hasText: /^20$/ }).waitFor();
+  assert.equal(await page.getByRole("status", { name: "Saves", exact: true }).textContent(), "[]");
 }

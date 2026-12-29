@@ -1,4 +1,4 @@
-import { StrictMode, useLayoutEffect, useRef, useState } from "react";
+import { StrictMode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import type { Schema, VisibleRecord } from "@contracts";
@@ -6,10 +6,12 @@ import type { FieldOverrides } from "../../schema-columns";
 import { TieredEditableRowVersionGrid } from "../../TieredEditableRowVersionGrid";
 import { bootstrapAdvancedGrid } from "../../grid-advanced";
 import { bootstrapBasicGrid } from "../../grid-basic";
-import type { HostStagedCell, HostStaging } from "../../types";
+import type { HostCellEdit, HostStagedCell, HostStaging } from "../../types";
 import { useEditableRowVersionGridPreview } from "../../useEditableRowVersionGrid";
 
-const advanced = new URLSearchParams(location.search).has("advanced");
+const options = new URLSearchParams(location.search);
+const advanced = options.has("advanced");
+const pasteEnabled = options.has("paste");
 if (advanced) bootstrapAdvancedGrid({ allowMissingLicense: true });
 else bootstrapBasicGrid();
 
@@ -32,13 +34,13 @@ const schema: Schema = {
   ],
   change_types: [],
 };
-const initialRows: VisibleRecord[] = ["Bravo", "Alpha", "Locked"].map((name) => ({
+const initialRows: VisibleRecord[] = ["Bravo", "Alpha", "Locked"].map((name, index) => ({
   record_id: name,
   version_id: `${name}-v1`,
   effective_start: "2026-01-01",
   values: {
     name: { type: "text", value: name },
-    quantity: { type: "number", value: "10" },
+    quantity: { type: "number", value: pasteEnabled ? ["20", "30", "10"][index]! : "10" },
     reserve: { type: "number", value: "5" },
     limit: { type: "number", value: "100" },
   },
@@ -69,6 +71,7 @@ function HostToolbar() {
   const [staging, setStaging] = useState(0);
   const [pending, setPending] = useState(pendingRef.current);
   const [saves, setSaves] = useState<HostStagedCell[][]>([]);
+  const [pastes, setPastes] = useState<ReadonlyArray<readonly HostCellEdit[]>>([]);
   const [stages, setStages] = useState(0);
   const [reverts, setReverts] = useState(0);
   const [mode, setMode] = useState<"edit" | "read">("edit");
@@ -108,6 +111,18 @@ function HostToolbar() {
       ),
     );
   };
+  const onPaste: NonNullable<HostStaging["onPaste"]> = (edits) => {
+    const next = pendingRef.current.filter(
+      (cell) => !edits.some((edit) => cell.rowKey === edit.rowKey && cell.fieldId === edit.fieldId),
+    );
+    for (const edit of edits) {
+      const prior = rows.find((row) => row.record_id === edit.rowKey)?.values[edit.fieldId] ?? null;
+      next.push({ ...edit, prior });
+    }
+    updatePending(next);
+    setPastes((current) => [...current, edits]);
+    return { ok: true };
+  };
 
   function adjustLimit(delta: number) {
     setRows((current) =>
@@ -143,8 +158,21 @@ function HostToolbar() {
     mode,
     fieldOverrides,
     rowReadOnly: isLocked,
-    hostStaging: { pending, onStage, onRevert, trackActiveEdit: true },
+    hostStaging: {
+      pending,
+      onStage,
+      onRevert,
+      trackActiveEdit: true,
+      onPaste: pasteEnabled ? onPaste : undefined,
+    },
   });
+  const columnDefs = useMemo(
+    () =>
+      surfaceProps.columnDefs.map((col) =>
+        pasteEnabled && col.colId === "name" ? { ...col, filter: "agTextColumnFilter" } : col,
+      ),
+    [surfaceProps.columnDefs],
+  );
   const { activeEdit, cancelActiveEdit, commitActiveEdit } = controller;
   const canSave = (pending.length > 0 || activeEdit !== null) && activeEdit?.valid !== false;
 
@@ -223,12 +251,14 @@ function HostToolbar() {
       <output aria-label="Stages in flight">{staging}</output>
       <output aria-label="Active draft">{JSON.stringify(activeEdit)}</output>
       <output aria-label="Saves">{JSON.stringify(saves)}</output>
+      {pasteEnabled ? <output aria-label="Pastes">{JSON.stringify(pastes)}</output> : null}
       <output aria-label="Stages">{stages}</output>
       <output aria-label="Reverts">{reverts}</output>
       <output aria-label="Version conflicts">{conflicts}</output>
       <div style={{ width: 850, height: 400 }} className="h-full w-full">
         <TieredEditableRowVersionGrid
           {...surfaceProps}
+          columnDefs={columnDefs}
           analytics={advanced ? "advanced" : "basic"}
           highlightEditableCells={highlightEditableCells}
           singleClickEdit={singleClickEdit}
