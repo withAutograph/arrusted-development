@@ -150,7 +150,8 @@ fn per_query_record_grant_predicate_matches_the_policy_function() {
         .unwrap();
     let grants = json!([
         {"record":{"kind":"actor_equals_field","field":"owner"},"read_fields":["$id","score"],"write_fields":["score"]},
-        {"record":{"kind":"all"},"read_fields":["$id","rate"],"write_fields":[]}
+        {"record":{"kind":"all"},"read_fields":["$id","rate"],"write_fields":[]},
+        {"record":{"kind":"member_of","field":"$id"},"member_ids":["allowed"],"read_fields":["$id","name"],"write_fields":["name"]}
     ]);
     for operation in ["read", "update", "delete", "history"] {
         for actor in [json!("human"), Value::Null] {
@@ -162,9 +163,12 @@ fn per_query_record_grant_predicate_matches_the_policy_function() {
                 json!(["rate"]),
                 json!(["score", "rate"]),
                 json!(["secret"]),
+                json!(["name"]),
+                json!(["score", "name"]),
             ] {
                 for values in [
-                    json!({"owner":{"type":"text","value":"human"}}),
+                    json!({"owner":{"type":"text","value":"human"},"$id":"allowed"}),
+                    json!({"owner":{"type":"text","value":"human"},"$id":"other"}),
                     json!({"owner":{"type":"text","value":"other"}}),
                     json!({}),
                 ] {
@@ -184,11 +188,14 @@ fn per_query_record_grant_predicate_matches_the_policy_function() {
                         )
                         .unwrap()
                         .get(0);
+                    // The query binds a complete row and the captured grants at $14.
+                    let predicate = predicate.replace("$14", "$2");
+                    let row = json!({"record_id":values.get("$id"),"values":values});
                     let actual: bool = f
                         .client
                         .query_one(
-                            &format!("select ({predicate}) from (select $1::jsonb v) x"),
-                            &[&values],
+                            &format!("select ({predicate}) from (select $1::jsonb v, $2::jsonb grants) x"),
+                            &[&row, &captured],
                         )
                         .unwrap()
                         .get(0);

@@ -44,6 +44,20 @@ fn membership_requires_the_same_parent_and_a_required_text_actor() {
 }
 
 #[test]
+fn self_membership_requires_the_join_to_target_the_granted_model() {
+    let mut manifest = project_self_membership_manifest();
+    compile_manifest_json(&manifest.to_string()).expect("compile project self-membership");
+    manifest["models"][1]["fields"][0]["target_model"] = json!("task");
+    manifest["authorization"]["grants"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    let error = compile_manifest_json(&manifest.to_string()).unwrap_err();
+    assert_eq!(error.code, "invalid_authorization_membership");
+    assert_eq!(error.path, "authorization.grants[0].record");
+}
+
+#[test]
 fn published_membership_revocation_rechecks_open_edits_and_retries_on_existing_connections() {
     let database_url = match env::var("KERNEL_TEST_DATABASE_URL") {
         Ok(value) => value,
@@ -337,6 +351,230 @@ fn published_membership_revocation_rechecks_open_edits_and_retries_on_existing_c
     );
 }
 
+#[test]
+fn project_self_membership_is_rechecked_for_reads_writes_and_approval() {
+    let database_url = match env::var("KERNEL_TEST_DATABASE_URL") {
+        Ok(value) => value,
+        Err(env::VarError::NotPresent) => {
+            eprintln!("skipping PostgreSQL test: KERNEL_TEST_DATABASE_URL is absent");
+            return;
+        }
+        Err(error) => panic!("read KERNEL_TEST_DATABASE_URL: {error}"),
+    };
+    let compiled = compile_manifest_json(&project_self_membership_manifest().to_string())
+        .expect("compile project self-membership");
+    let bundle = render_sql_artifact_bundle(&compile_sql_artifact_manifest(&compiled).unwrap());
+    let mut fixture = Fixture::new(&database_url);
+    fixture.install(&bundle, serde_json::to_value(&compiled.schema).unwrap());
+    let mut alice = fixture.actor(&database_url, "alice");
+    let mut bob = fixture.actor(&database_url, "bob");
+
+    let project_a = Uuid::new_v4();
+    let project_b = Uuid::new_v4();
+    let alice_in_a = Uuid::new_v4();
+    let task_a = Uuid::new_v4();
+    ok(apply(
+        &mut bob,
+        "bob",
+        "projects",
+        "mainline",
+        json!([
+            create("project", project_a, ORIGINAL, json!({"name":text("A")})),
+            create("project", project_b, ORIGINAL, json!({"name":text("B")})),
+        ]),
+    ));
+    let projects = |client: &mut Client, date| {
+        ids(ok(query_model(
+            client,
+            "project",
+            date,
+            json!({"select":["$id"]}),
+        )))
+    };
+    let count = |client: &mut Client, date| {
+        ok(query_model(
+            client,
+            "project",
+            date,
+            json!({"kind":"aggregate","metrics":[{"fn":"count"}]}),
+        ))["total"]["metrics"]
+            .clone()
+    };
+    assert!(projects(&mut alice, ORIGINAL).is_empty());
+    ok(apply(
+        &mut bob,
+        "bob",
+        "members",
+        "mainline",
+        json!([
+            create(
+                "project_member",
+                alice_in_a,
+                EDIT,
+                json!({"project":relation(project_a),"user_id":text("alice")})
+            ),
+            create(
+                "project_member",
+                Uuid::new_v4(),
+                EDIT,
+                json!({"project":relation(project_b),"user_id":text("alice")})
+            ),
+        ]),
+    ));
+    ok(apply(
+        &mut alice,
+        "alice",
+        "task",
+        "mainline",
+        json!([create(
+            "task",
+            task_a,
+            EDIT,
+            json!({"project":relation(project_a),"title":text("A task")})
+        )]),
+    ));
+    assert_eq!(
+        projects(&mut alice, ORIGINAL),
+        sorted([project_a, project_b])
+    );
+    assert_eq!(count(&mut alice, EDIT), json!(["2"]));
+    assert_eq!(related(&mut alice, project_a, EDIT), [task_a]);
+    assert!(related(&mut bob, project_a, EDIT).is_empty());
+
+    let read_a = |client: &mut Client| {
+        ok(query_model(
+            client,
+            "project",
+            EDIT,
+            json!({"select":["$id","$version","name"],"where":[{"field":"$id","op":"eq","value":project_a}]}),
+        ))
+    };
+    let base_version = read_a(&mut alice)[0]["version_id"].clone();
+    assert!(base_version.is_string());
+    let approve = |client: &mut Client, id: i64| {
+        call(
+            client,
+            "kernel_approve_draft_change_set",
+            json!({
+                "app_id":APP,"customer_id":CUSTOMER,"actor_id":"alice","change_set_id":id,
+            }),
+        )
+    };
+    let approved_write = project_update(project_a, "Approved");
+    let draft = ok(apply(
+        &mut alice,
+        "alice",
+        "approve-me",
+        "draft",
+        json!([approved_write]),
+    ));
+    let approved_id = draft["id"].as_i64().unwrap();
+    let approved = ok(approve(&mut alice, approved_id));
+    assert_eq!(ok(approve(&mut alice, approved_id)), approved);
+    assert_eq!(read_a(&mut alice)[0]["values"]["name"], text("Approved"));
+    assert!(!ok(field_history(&mut alice, "project", project_a, "name"))
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    let mut stale = project_update(project_a, "Stale");
+    stale["expected_version_id"] = base_version;
+    let stale = json!([stale]);
+    let conflict = apply(&mut alice, "alice", "stale", "mainline", stale.clone());
+    assert_eq!(conflict["error"]["code"], "version_conflict", "{conflict}");
+
+    let pending_write = json!([project_update(project_a, "Pending")]);
+    let pending = ok(apply(
+        &mut alice,
+        "alice",
+        "pending",
+        "draft",
+        pending_write.clone(),
+    ));
+    let session = Uuid::new_v4();
+    ok(work(
+        &mut alice,
+        session,
+        json!({
+            "operation":"create","request_id":"create","expected_revision":0,"as_of":EDIT,"title":"Open edit",
+        }),
+    ));
+    let staged = ok(work(
+        &mut alice,
+        session,
+        json!({
+            "operation":"stage",
+            "changes":[{"model_id":"project","record_id":project_a,"field_id":"name","value":text("Proposed")}]
+        }),
+    ));
+    ok(apply(
+        &mut bob,
+        "bob",
+        "revoke",
+        "mainline",
+        json!([{
+            "model_id":"project_member","record_key":key(alice_in_a),"effective_start":REVOKE,"tombstones_record":true,
+        }]),
+    ));
+
+    for date in [ORIGINAL, EDIT, REVOKE] {
+        assert_eq!(projects(&mut alice, date), [project_b]);
+        assert_eq!(count(&mut alice, date), json!(["1"]));
+    }
+    assert_eq!(read_a(&mut alice), json!([]));
+    denied(query_related(&mut alice, project_a, EDIT));
+    denied(field_history(&mut alice, "project", project_a, "name"));
+    denied(apply(
+        &mut alice,
+        "alice",
+        "stale-after-revoke",
+        "mainline",
+        stale,
+    ));
+    denied(apply(
+        &mut alice,
+        "alice",
+        "pending",
+        "draft",
+        pending_write,
+    ));
+    denied(approve(&mut alice, pending["id"].as_i64().unwrap()));
+    denied(approve(&mut alice, approved_id));
+    denied(work(
+        &mut alice,
+        session,
+        json!({
+            "operation":"save","request_id":"save","expected_revision":staged["revision"],
+        }),
+    ));
+
+    assert_eq!(projects(&mut bob, EDIT), sorted([project_a, project_b]));
+    assert_eq!(read_a(&mut bob)[0]["values"]["name"], text("Approved"));
+    ok(apply(
+        &mut alice,
+        "alice",
+        "retained-project",
+        "mainline",
+        json!([project_update(project_b, "Still writable")]),
+    ));
+}
+
+fn project_self_membership_manifest() -> Value {
+    let mut manifest = membership_manifest();
+    manifest["authorization"]["grants"][0] = json!({
+        "role":"member","model":"project","operations":["read","history","update"],
+        "read_fields":["$id","$version","name"],"write_fields":["name"],"read_relations":["tasks"],
+        "record":{"kind":"member_of","field":"$id","membership_model":"project_member",
+                  "membership_field":"project","actor_field":"user_id"},
+    });
+    manifest["authorization"]["grants"][1] = json!({
+        "role":"manager","model":"project","operations":["read","create"],
+        "read_fields":["$id","$version","name"],"write_fields":["name"],"read_relations":["tasks"],
+        "record":{"kind":"all"},
+    });
+    manifest
+}
+
 fn membership_manifest() -> Value {
     json!({
         "app_id":APP,"customer_id":CUSTOMER,"version":VERSION,
@@ -488,7 +726,11 @@ fn apply(
 }
 
 fn query(client: &mut Client, date: &str, extra: Value) -> Value {
-    let mut request = json!({"app_id":APP,"customer_id":CUSTOMER,"model_id":"task","schema_version":VERSION,"as_of":date});
+    query_model(client, "task", date, extra)
+}
+
+fn query_model(client: &mut Client, model: &str, date: &str, extra: Value) -> Value {
+    let mut request = json!({"app_id":APP,"customer_id":CUSTOMER,"model_id":model,"schema_version":VERSION,"as_of":date});
     request
         .as_object_mut()
         .unwrap()
@@ -507,21 +749,29 @@ fn lookup(client: &mut Client, id: Uuid, date: &str) -> Value {
 }
 
 fn related(client: &mut Client, parent: Uuid, date: &str) -> Vec<Uuid> {
-    ids(ok(query(
+    ids(ok(query_related(client, parent, date)))
+}
+
+fn query_related(client: &mut Client, parent: Uuid, date: &str) -> Value {
+    query(
         client,
         date,
         json!({
             "select":["$id"],"relation_source":{"model_id":"project","relation_id":"tasks","record_id":parent},
         }),
-    )))
+    )
 }
 
 fn history(client: &mut Client, id: Uuid) -> Value {
+    field_history(client, "task", id, "title")
+}
+
+fn field_history(client: &mut Client, model: &str, id: Uuid, field: &str) -> Value {
     call(
         client,
         "kernel_field_history",
         json!({
-            "app_id":APP,"customer_id":CUSTOMER,"model_id":"task","record_id":id,"field_id":"title",
+            "app_id":APP,"customer_id":CUSTOMER,"model_id":model,"record_id":id,"field_id":field,
         }),
     )
 }
@@ -557,6 +807,10 @@ fn create(model: &str, id: Uuid, date: &str, values: Value) -> Value {
 
 fn update(id: Uuid, date: &str, values: Value) -> Value {
     json!({"model_id":"task","record_key":key(id),"effective_start":date,"values":values})
+}
+
+fn project_update(id: Uuid, name: &str) -> Value {
+    json!({"model_id":"project","record_key":key(id),"effective_start":EDIT,"values":{"name":text(name)}})
 }
 
 fn key(id: Uuid) -> Value {

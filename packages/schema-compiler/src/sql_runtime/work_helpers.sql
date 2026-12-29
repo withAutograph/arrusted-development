@@ -306,7 +306,7 @@ begin
           when not gone and $10 then record_values
           else kernel_apply_policy_record_values(
             case when not gone then record_values else kernel_draft_record_values($5, image) end,
-            image->'custom_fields', image->'metadata', image->'many_relations') end values
+            image->'custom_fields', image->'metadata', image->'many_relations') || jsonb_build_object('$id', images.record_id) end values
       ) policy
     )
     %5$s

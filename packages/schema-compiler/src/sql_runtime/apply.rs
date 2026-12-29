@@ -82,6 +82,7 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
             &validation_issues_sql(),
         ),
         function("kernel_apply_snapshot(jsonb,jsonb)", SNAPSHOT_SQL),
+        function("kernel_policy_row_values(jsonb,jsonb)", POLICY_ROW_VALUES_SQL),
         function(
             "kernel_apply_read_baseline(text,text,text,uuid,date,boolean)",
             READ_BASELINE_SQL,
@@ -675,6 +676,18 @@ as $kernel_apply$
 $kernel_apply$;
 "#;
 
+// Only the policy image carries the trusted record ID. Never add it to
+// a stored snapshot, projected fields or a caller's touched-field set.
+const POLICY_ROW_VALUES_SQL: &str = r#"
+create or replace function kernel_policy_row_values(row_data jsonb, model jsonb)
+returns jsonb language sql stable strict security invoker set search_path from current
+as $kernel_apply$
+  select kernel_apply_policy_record_values(
+    kernel_apply_snapshot(row_data, model), row_data->'custom_fields', row_data->'metadata', row_data->'many_relations'
+  ) || jsonb_build_object('$id', row_data->'record_id')
+$kernel_apply$;
+"#;
+
 const POLICY_WRITE_FIELDS_SQL: &str = r#"
 create or replace function kernel_apply_policy_write_fields(write jsonb)
 returns jsonb language sql immutable security invoker set search_path from current
@@ -736,7 +749,7 @@ begin
   if target_model->>'kind' = 'lookup' then version_table := 'lookup_version'; version_filter := format(' and v.model_id=%L', target_model_id); else version_table := quote_ident(kernel_apply_identifier(kernel_apply_identifier(target_model_id) || '_version')); end if;
   execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and v.effective_start <= $4 and (v.effective_end is null or v.effective_end >= $4)%s order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,cs.applied_order desc,v.id desc limit 1', version_table, version_filter) using target_record_id, app, customer, as_of into version_json;
   if version_json is null or coalesce((version_json->>'tombstones_record')::boolean, false) then perform kernel_apply_fail('record_target_missing', 'Relation target is not visible'); end if;
-  target_values := kernel_apply_policy_record_values(kernel_apply_snapshot(version_json, target_model), version_json->'custom_fields', version_json->'metadata', version_json->'many_relations');
+  target_values := kernel_policy_row_values(version_json, target_model);
   if not kernel_policy_required_fields_allowed(policy, target_model_id, 'read', required_fields) or not kernel_policy_record_allowed(policy, target_model_id, 'read', required_fields, target_values) then
     perform kernel_apply_fail('authorization_denied', 'Relation target is not authorized', 'relation', 'relation_target_not_authorized', target_model_id);
   end if;
@@ -901,8 +914,8 @@ begin
       -- the replay date. Include preceding rows in this same receipt; a
       -- same-date ordinary event is the predecessor of its tombstone.
       execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and ((v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and ($7::bigint is null or cs.applied_order < $7)) or (v.change_set_id=$4 and (v.effective_start < $5 or (v.effective_start = $5 and $6::boolean and not v.tombstones_record)))) and v.effective_start <= $5%s order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,case when v.stage=''draft'' then 1 else 0 end desc,coalesce(cs.applied_order, cs.created_order) desc,v.id desc limit 1', version_table, version_filter) using (row_json->>'record_id')::uuid, app, customer, replay_change_set_id, (row_json->>'effective_start')::date, coalesce((row_json->>'tombstones_record')::boolean, false), replay_set.applied_order into old_row;
-      old_values := case when old_row is null then null else kernel_apply_policy_record_values(kernel_apply_snapshot(old_row, model), old_row->'custom_fields', old_row->'metadata', old_row->'many_relations') end;
-      new_values := kernel_apply_policy_record_values(kernel_apply_snapshot(row_json, model), row_json->'custom_fields', row_json->'metadata', row_json->'many_relations');
+      old_values := case when old_row is null then null else kernel_policy_row_values(old_row, model) end;
+      new_values := kernel_policy_row_values(row_json, model);
       if coalesce((row_json->>'tombstones_record')::boolean, false) then operation := 'delete'; fields := '[]'::jsonb;
       elsif not (replay_write ? 'record_key' and replay_write->'record_key' <> 'null'::jsonb) then operation := 'create'; fields := kernel_apply_policy_write_fields(replay_write);
       else operation := 'update'; fields := kernel_apply_policy_write_fields(replay_write); end if;
@@ -3267,10 +3280,7 @@ begin
     if policy_declared and not installer_seed and write->>'expected_version_id' is not null then
       policy_read_fields := jsonb_build_array('$id');
       policy_old_values := case when row_json is null then null else
-        kernel_apply_policy_record_values(
-          kernel_apply_snapshot(row_json, model), row_json->'custom_fields',
-          row_json->'metadata', row_json->'many_relations'
-        ) end;
+        kernel_policy_row_values(row_json, model) end;
       if not kernel_policy_required_fields_allowed(policy, model_id, 'read', policy_read_fields)
         or not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, policy_old_values)
       then
@@ -3980,13 +3990,10 @@ begin
     if policy_declared and not installer_seed then
       policy_fields := kernel_apply_policy_write_fields(write);
       policy_old_values := case when predecessor_json is null then null else
-        kernel_apply_policy_record_values(
-          kernel_apply_snapshot(predecessor_json, model), predecessor_json->'custom_fields',
-          predecessor_json->'metadata', predecessor_json->'many_relations'
-        ) end;
+        kernel_policy_row_values(predecessor_json, model) end;
       policy_new_values := kernel_apply_policy_record_values(
         snapshot, custom_output, metadata_json, many_relations_snapshot
-      );
+      ) || jsonb_build_object('$id', record_id);
       if tombstone then
         policy_operation := 'delete';
         policy_fields := '[]'::jsonb;

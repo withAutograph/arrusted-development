@@ -187,12 +187,7 @@ begin
       'many_relations', '{}'::jsonb
     );
   end if;
-  record_values := kernel_apply_policy_record_values(
-    kernel_apply_snapshot(row_data, model),
-    row_data->'custom_fields',
-    row_data->'metadata',
-    row_data->'many_relations'
-  );
+  record_values := kernel_policy_row_values(row_data, model);
   for field_entry in select key, value from jsonb_each(kernel_draft_record_values(model, row_data)) loop
     if kernel_policy_record_allowed(policy, model_id, 'read', jsonb_build_array(field_entry.key), record_values) then
       projected_values := projected_values || jsonb_build_object(field_entry.key, field_entry.value);
@@ -383,12 +378,8 @@ begin
         case when mode = 'read' then cs.applied_order end
       into old_row;
 
-      old_values := case when old_row is null then null else kernel_apply_policy_record_values(
-        kernel_apply_snapshot(old_row, model), old_row->'custom_fields', old_row->'metadata', old_row->'many_relations'
-      ) end;
-      new_values := kernel_apply_policy_record_values(
-        kernel_apply_snapshot(row_data, model), row_data->'custom_fields', row_data->'metadata', row_data->'many_relations'
-      );
+      old_values := case when old_row is null then null else kernel_policy_row_values(old_row, model) end;
+      new_values := kernel_policy_row_values(row_data, model);
 
       if coalesce((row_data->>'tombstones_record')::boolean, false) then
         operation := 'delete';
@@ -542,10 +533,7 @@ begin
                 or not kernel_policy_required_fields_allowed(policy, relation_target->>'model_id', 'read', '["$id"]'::jsonb)
                 or not kernel_policy_record_allowed(
                   policy, relation_target->>'model_id', 'read', '["$id"]'::jsonb,
-                  kernel_apply_policy_record_values(
-                    kernel_apply_snapshot(target_row, target_model_json),
-                    target_row->'custom_fields', target_row->'metadata', target_row->'many_relations'
-                  )
+                  kernel_policy_row_values(target_row, target_model_json)
                 )
               then
                 return denied;
@@ -978,9 +966,7 @@ create or replace function kernel_draft_validate_fields(
 returns void language plpgsql stable
 as $kernel$
 declare
-  snapshot jsonb := kernel_apply_policy_record_values(
-    kernel_apply_snapshot(row_data, model), row_data->'custom_fields', row_data->'metadata', row_data->'many_relations'
-  );
+  snapshot jsonb := kernel_policy_row_values(row_data, model);
   field_id text;
   definition jsonb;
   target_model_id text;
