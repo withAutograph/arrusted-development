@@ -725,8 +725,8 @@ begin
             'actor_id',$8->>'actor_id','operation','read','grants',jsonb_build_array(grant_value.value)
           ) as single_grant) g
           where coalesce(grant_value.value->'read_relations','[]'::jsonb) ? $11
-            and kernel_policy_grants_record_allowed(g.single_grant,'[]'::jsonb,source_image.values->'values')
-            and kernel_policy_grants_record_allowed(g.single_grant,'[]'::jsonb,source_image.canonical_values)
+            and kernel_policy_grants_record_allowed(g.single_grant,'[]'::jsonb,source_image.values->'values' || jsonb_build_object('$id',$10))
+            and kernel_policy_grants_record_allowed(g.single_grant,'[]'::jsonb,source_image.canonical_values || jsonb_build_object('$id',$10))
         )
       )
     $navigation$;
@@ -1054,10 +1054,10 @@ begin
     -- The canonical image is checked on the mainline row (before any overlay).
     case when authorization_policy is null then 'true'
       else kernel_policy_grants_record_sql(authorization_grants,authorization_fields,
-        case when include_drafts then 'c.canonical->''values''' else 'c.r->''values''' end) end,
+        case when include_drafts then 'c.canonical' else 'c.r' end) end,
     private_rows_sql,
     case when authorization_policy is null then 'true'
-      else kernel_policy_grants_record_sql(authorization_grants,authorization_fields,'policy_source.r->''values''') end,
+      else kernel_policy_grants_record_sql(authorization_grants,authorization_fields,'policy_source.r') end,
     relation_predicate,
     -- A stored entry never surfaces under a derived or computed id: only the
     -- evaluated value (or nothing, for null) is returned under that id. A

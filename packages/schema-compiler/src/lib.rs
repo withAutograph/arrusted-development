@@ -1055,8 +1055,10 @@ fn normalize_authorization(manifest: &mut AppManifest) -> Result<(), CompileErro
             if let AuthorizationRecordPredicate::ActorEqualsField { field }
             | AuthorizationRecordPredicate::MemberOf { field, .. } = &mut grant.record
             {
-                *field = compiler_identifier(&format!("{path}.record.field"), field)?;
-                resolve_authorization_identity(field, &field_ids);
+                if field != "$id" {
+                    *field = compiler_identifier(&format!("{path}.record.field"), field)?;
+                    resolve_authorization_identity(field, &field_ids);
+                }
             }
         }
         require_unique_authorization_items(
@@ -1268,24 +1270,34 @@ fn validate_authorization(
                 CompileError::new(
                     "invalid_authorization_membership",
                     format!("{path}.record"),
-                    "member_of requires an active membership entity, required relations to the same parent and a required text actor field",
+                    "member_of requires an active membership entity, a required membership relation targeting the grant model ($id) or the same parent as its required relation and a required text actor field",
                 )
             };
             let (join, join_fields) = index.get(membership_model.as_str()).ok_or_else(invalid)?;
-            let parent = fields.get(field.as_str()).ok_or_else(invalid)?;
+            let parent_id = if field == "$id" {
+                &model.id
+            } else {
+                let parent = fields.get(field.as_str()).ok_or_else(invalid)?;
+                if !parent.required
+                    || parent.lifecycle != SchemaElementLifecycle::Active
+                    || parent.field_type != ManifestFieldType::Relation
+                {
+                    return Err(invalid());
+                }
+                parent.target_model.as_ref().ok_or_else(invalid)?
+            };
             let scope = join_fields
                 .get(membership_field.as_str())
                 .ok_or_else(invalid)?;
             let actor = join_fields.get(actor_field.as_str()).ok_or_else(invalid)?;
             if join.kind != ManifestModelKind::Entity
                 || join.lifecycle != SchemaElementLifecycle::Active
-                || [parent, scope, actor]
+                || [scope, actor]
                     .iter()
                     .any(|f| !f.required || f.lifecycle != SchemaElementLifecycle::Active)
                 || actor.field_type != ManifestFieldType::Text
-                || parent.field_type != ManifestFieldType::Relation
                 || scope.field_type != ManifestFieldType::Relation
-                || parent.target_model != scope.target_model
+                || Some(parent_id) != scope.target_model.as_ref()
             {
                 return Err(invalid());
             }

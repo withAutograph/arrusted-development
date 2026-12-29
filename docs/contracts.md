@@ -1239,8 +1239,12 @@ record: {
 }
 ```
 
-Both project fields must be required relations to the same model. The
-membership entity's required text field `user_id` holds the authenticated
+Both project fields must be required relations to the same model. To grant
+access to the project itself, add a grant on the project model with the same
+predicate and set `field: "$id"`. It matches the project's own record ID
+against the membership relation. A task grant alone grants no project access.
+
+The membership entity's required text field `user_id` holds the authenticated
 actor ID. Restrict writes to that entity to trusted membership managers.
 The grant still controls the role, operations and visible fields. It does
 not grant permission to read the membership model.

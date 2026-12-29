@@ -491,8 +491,7 @@ begin
         if predecessor->>'id' is distinct from canonical->>'version_id' then
           raise exception 'revision_conflict: deletion target changed';
         end if;
-        policy_values := kernel_apply_policy_record_values(kernel_apply_snapshot(predecessor, delete_model),
-          predecessor->'custom_fields', predecessor->'metadata', predecessor->'many_relations');
+        policy_values := kernel_policy_row_values(predecessor, delete_model);
         read_fields := kernel_policy_required_read_fields('delete', '[]', policy_values, predecessor->'metadata');
         if not kernel_policy_record_allowed(policy || '{"draft_context":true}'::jsonb,
             request->>'model_id', 'delete', '[]', policy_values)

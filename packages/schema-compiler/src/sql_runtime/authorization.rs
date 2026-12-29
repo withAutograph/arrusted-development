@@ -692,7 +692,9 @@ begin
    and record_values->(grant_value->'record'->>'field')->>'value'=captured->>'actor_id'
   ) or (
    grant_value->'record'->>'kind'='member_of'
-   and grant_value->'member_ids' ? (record_values->(grant_value->'record'->>'field')->'value'->>'value')
+   and grant_value->'member_ids' ? (case when grant_value#>>'{record,field}'='$id'
+     then record_values->>'$id'
+     else record_values->(grant_value->'record'->>'field')->'value'->>'value' end)
   ) then matched:=matched||jsonb_build_array(grant_value); end if;
  end loop;
  return kernel_policy_grants_fields_allowed(captured||jsonb_build_object('grants',matched),required_fields);
@@ -700,7 +702,7 @@ end $kernel$;
 "#;
 
 // The same rule as kernel_policy_grants_record_allowed, specialized once per
-// query into a SQL predicate over `values_sql`, so a scan does not call the
+// query into a SQL predicate over a complete row image in `values_sql`, so a scan does not call the
 // policy function for every row: some captured grant matches the record, and
 // every required field is granted by a matching grant.
 const KERNEL_POLICY_GRANTS_RECORD_SQL: &str = r#"
@@ -715,11 +717,13 @@ begin
   matches:=matches||case
    when grant_value->'record'->>'kind'='all' then 'true'
    when grant_value->'record'->>'kind'='actor_equals_field' then
-    format('coalesce((%s)->%L->>''value''=%L,false)',values_sql,grant_value->'record'->>'field',captured->>'actor_id')
+    format('coalesce((%s)->''values''->%L->>''value''=%L,false)',values_sql,grant_value->'record'->>'field',captured->>'actor_id')
+   when grant_value->'record'->>'kind'='member_of' and grant_value#>>'{record,field}'='$id' then
+    format('coalesce(($14->''grants''->%s->''member_ids'') ? ((%s)->>''record_id''),false)',i,values_sql)
    when grant_value->'record'->>'kind'='member_of' then
     -- data_query binds the captured grants at $14. Keep the ID set out
     -- of the generated text, which repeats this test for each field.
-    format('coalesce(($14->''grants''->%s->''member_ids'') ? ((%s)->%L->''value''->>''value''),false)',i,values_sql,grant_value->'record'->>'field')
+    format('coalesce(($14->''grants''->%s->''member_ids'') ? ((%s)->''values''->%L->''value''->>''value''),false)',i,values_sql,grant_value->'record'->>'field')
    else 'false' end;
  end loop;
  if cardinality(matches)=0 then return 'false'; end if;

@@ -1272,25 +1272,13 @@ begin
       end if;
       if policy_declared then
         before_policy_values := case
-          when source_is_revert and not version_row.tombstones_record then kernel_apply_policy_record_values(
-            kernel_apply_snapshot(version_row.version_row_json, model_json), version_row.version_row_json->'custom_fields',
-            version_row.version_row_json->'metadata', version_row.version_row_json->'many_relations'
-          )
-          when not source_is_revert and version_row.previous_exists and not version_row.previous_tombstones_record then kernel_apply_policy_record_values(
-            kernel_apply_snapshot(version_row.previous_row_json, model_json), version_row.previous_row_json->'custom_fields',
-            version_row.previous_row_json->'metadata', version_row.previous_row_json->'many_relations'
-          )
+          when source_is_revert and not version_row.tombstones_record then kernel_policy_row_values(version_row.version_row_json, model_json)
+          when not source_is_revert and version_row.previous_exists and not version_row.previous_tombstones_record then kernel_policy_row_values(version_row.previous_row_json, model_json)
           else null
         end;
         after_policy_values := case
-          when source_is_revert and version_row.previous_exists and not version_row.previous_tombstones_record then kernel_apply_policy_record_values(
-            kernel_apply_snapshot(version_row.previous_row_json, model_json), version_row.previous_row_json->'custom_fields',
-            version_row.previous_row_json->'metadata', version_row.previous_row_json->'many_relations'
-          )
-          when not source_is_revert and not version_row.tombstones_record then kernel_apply_policy_record_values(
-            kernel_apply_snapshot(version_row.version_row_json, model_json), version_row.version_row_json->'custom_fields',
-            version_row.version_row_json->'metadata', version_row.version_row_json->'many_relations'
-          )
+          when source_is_revert and version_row.previous_exists and not version_row.previous_tombstones_record then kernel_policy_row_values(version_row.previous_row_json, model_json)
+          when not source_is_revert and not version_row.tombstones_record then kernel_policy_row_values(version_row.version_row_json, model_json)
           else null
         end;
       end if;
@@ -1742,7 +1730,8 @@ begin
     if policy_declared then
       history_record_values := coalesce(history_row.values, '{}'::jsonb)
         || coalesce(history_row.custom_values, '{}'::jsonb)
-        || coalesce(history_row.many_relations, '{}'::jsonb);
+        || coalesce(history_row.many_relations, '{}'::jsonb)
+        || jsonb_build_object('$id', record_id);
       if not kernel_policy_grants_record_allowed(
         history_grants, history_required_fields, history_record_values
       ) then
