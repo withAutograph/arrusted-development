@@ -910,7 +910,7 @@ begin
   if exists (select 1 from jsonb_array_elements(prepared) p where p->'canonical' ? 'gone') then
     raise exception 'record_target_missing: staged target is gone';
   end if;
-  policy := kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy';
+  policy := kernel_policy_record_snapshot(request->>'app_id', request->>'customer_id')->'policy';
   if policy is not null and policy <> 'null'::jsonb then
     published_edits := prepared;
     if prepared @> '[{"canonical":{"version_id":null}}]'::jsonb then

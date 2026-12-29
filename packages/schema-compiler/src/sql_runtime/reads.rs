@@ -1049,7 +1049,7 @@ begin
       and schema_revision.customer_id = read_diff.customer_id
       and activated_at is not null
   ) then
-    policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
+    policy_snapshot := kernel_policy_record_snapshot(app_id, customer_id);
     policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
     if policy_declared then
       perform kernel_policy_request_actor(app_id, customer_id);
@@ -1958,7 +1958,7 @@ begin
     raise exception 'contract_validation_failed: source_ref must be a non-empty string';
   end if;
   schema_json := kernel_read_scope_schema(app_id, customer_id);
-  policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
+  policy_snapshot := kernel_policy_record_snapshot(app_id, customer_id);
   policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
   if policy_declared then
     perform kernel_policy_request_actor(app_id, customer_id);
