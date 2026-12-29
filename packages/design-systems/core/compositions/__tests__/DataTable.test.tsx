@@ -748,3 +748,40 @@ describe("OperationalDataTable", () => {
     ).toThrow("OperationalDataTable row ids must be unique: row-a");
   });
 });
+
+it("uses the same empty label for overrides and renderers without losing deliberate blanks", () => {
+  const cells = {
+    missing: null,
+    absent: undefined,
+    empty: "",
+    zero: 0,
+    link: <a href="/detail">Detail</a>,
+    blank: <></>,
+  };
+  const rows = [...Object.keys(cells), "default"].map((id) => ({
+    id,
+    supplied: "Original",
+    rendered: "Original",
+  }));
+  render(
+    <DataTable
+      rows={rows}
+      nullLabel="Unknown"
+      columns={[
+        { id: "supplied", label: "Supplied" },
+        {
+          id: "rendered",
+          label: "Rendered",
+          renderCell: (value, row) =>
+            row.id === "default" ? String(value) : cells[row.id as keyof typeof cells],
+        },
+      ]}
+      cells={Object.fromEntries(Object.entries(cells).map(([id, supplied]) => [id, { supplied }]))}
+    />,
+  );
+  const expected = ["Unknown", "Unknown", "Unknown", "0", "Detail", "", "Original"];
+  expect(screen.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(
+    expected.flatMap((text) => [text, text]),
+  );
+  expect(screen.getAllByRole("link", { name: "Detail" })).toHaveLength(2);
+});

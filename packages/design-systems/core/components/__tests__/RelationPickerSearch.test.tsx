@@ -163,10 +163,16 @@ describe("RelationPicker search", () => {
 });
 
 describe("RelationSearchSelect", () => {
-  function Field(props: { onChange: (option: RelationOptionItem | null) => void }) {
+  function Field(props: {
+    disabled?: boolean;
+    name?: string;
+    onChange: (option: RelationOptionItem | null) => void;
+  }) {
     const [value, setValue] = useState<RecordKey | null>(null);
     return (
       <RelationSearchSelect
+        name={props.name}
+        disabled={props.disabled}
         ariaLabel="Linked record"
         placeholder="Search"
         search={fakeSearch()}
@@ -178,6 +184,39 @@ describe("RelationSearchSelect", () => {
       />
     );
   }
+
+  it("submits only a selected JSON key and clears it on edits and controlled form reset", async () => {
+    const user = userEvent.setup();
+    function Form({ disabled = false }: { disabled?: boolean }) {
+      const [epoch, setEpoch] = useState(0);
+      return (
+        <form onReset={() => setEpoch((n) => n + 1)}>
+          <Field key={epoch} name="site" disabled={disabled} onChange={() => {}} />
+          <button type="reset">Reset</button>
+        </form>
+      );
+    }
+    const { container, rerender } = render(<Form />);
+    const input = () => screen.getByRole("combobox", { name: "Linked record" });
+    const site = () => new FormData(container.querySelector("form")!).getAll("site");
+    await user.type(input(), "Bo");
+    expect(site()).toEqual([]);
+    await user.click(await screen.findByRole("option", { name: "Bob" }));
+    expect(site()).toEqual([JSON.stringify(key("id-Bob"))]);
+    rerender(<Form disabled />);
+    expect(input()).toBeDisabled();
+    expect(site()).toEqual([]);
+    rerender(<Form />);
+    await user.type(input(), "x");
+    expect(site()).toEqual([]);
+    await user.clear(input());
+    expect(site()).toEqual([]);
+    await user.click(await screen.findByRole("option", { name: "Alan" }));
+    expect(site()).toEqual([JSON.stringify(key("id-Alan"))]);
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(input()).toHaveValue("");
+    expect(site()).toEqual([]);
+  });
 
   it("clears the chosen record when its text is edited or cleared", async () => {
     const user = userEvent.setup();

@@ -262,6 +262,9 @@ function searchedListboxProps(searched: ReturnType<typeof useRelationOptionSearc
 }
 
 export type RelationSearchSelectProps = {
+  /** Submit only the selected RecordKey as JSON, as expected by parseForm. */
+  name?: string;
+  disabled?: boolean;
   ariaLabel: string;
   placeholder: string;
   search: RelationOptionSearch;
@@ -270,6 +273,10 @@ export type RelationSearchSelectProps = {
   onValueChange: (option: RelationOptionItem | null) => void;
   invalid?: boolean;
 };
+
+function relationFormKey({ type, value }: RecordKey) {
+  return JSON.stringify({ type, value });
+}
 
 /**
  * A form field choosing one related record by searching as the user types.
@@ -291,6 +298,8 @@ export function RelationSearchSelect(props: RelationSearchSelectProps) {
   );
   return (
     <SearchableListbox
+      name={props.name}
+      disabled={props.disabled}
       options={options}
       value={props.value}
       query={query}
@@ -299,14 +308,12 @@ export function RelationSearchSelect(props: RelationSearchSelectProps) {
         if (props.value) props.onValueChange(null);
       }}
       onValueChange={(next) => {
-        const option = searched.options.find(
-          (candidate) => serializeRecordKey(candidate.key) === serializeRecordKey(next),
-        );
+        const option = searched.options.find((candidate) => candidate.key === next);
         if (!option) return;
         setQuery(displayText(option));
         props.onValueChange(option);
       }}
-      getOptionKey={serializeRecordKey}
+      getOptionKey={relationFormKey}
       ariaLabel={props.ariaLabel}
       placeholder={props.placeholder}
       invalid={props.invalid}

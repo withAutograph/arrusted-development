@@ -481,6 +481,10 @@ import { DataTable } from "arrusted/ui";
 />
 ```
 
+Omit a cell override to render the row value. In the next release, both
+`cells` and `renderCell` use the configured `nullLabel` for `null`, `undefined`
+and `""`. Use `<></>` for a deliberate blank. Zero and links render as supplied.
+
 In a client component, use `onRowSelect` to open an inspector. Rows default
 to their `id` unless you supply `getRowId`. Links and buttons keep their own
 actions. Use `rowClassName` for row styles like opacity. To override cell
@@ -515,6 +519,25 @@ Use `onValueChange` with `TextField`, `TextArea`, `Select`, `DateField`,
 including handlers passed through a props spread. When both callbacks are
 supplied, the field sends the React event to `onChange` and the value to
 `onValueChange`.
+
+### Native form values (unreleased)
+
+Give related checkboxes the same `name` and distinct string `value` props.
+Read the checked, enabled values with `formData.getAll(name)`. Without a
+value, a checked box submits `"on"`. Handle groups in your form action.
+The generated `parseForm` expects one control per field.
+
+A named `RelationSearchSelect` submits the selected key as JSON, for example
+`{"type":"record_id","value":"<uuid>"}`. Editing or clearing the label
+removes the selection. Disabled or unselected controls submit nothing.
+For edits, show the current relation alongside the picker and start the
+picker at `null`. It does not fetch an initial label from a key. Omitting
+the field preserves the stored relation. To remove an optional relation
+on update, submit only `clear:<field>` with value `"true"` for that field.
+
+The app owns the selected values. In the form's `onReset`, restore the
+checkbox state, clear the picker's value and change its React `key` to
+reset the search text.
 
 ## Opt-In Capabilities
 
