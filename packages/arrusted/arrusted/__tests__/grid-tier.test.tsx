@@ -135,13 +135,13 @@ test("pivots keep separate measures, empty intersections and grand totals", asyn
         { id: "region", label: "Region", format: "text" },
         { id: "channel", label: "Channel", format: "text" },
         { id: "net_sales", label: "Net", format: "number", aggregate: "sum" },
-        { id: "sales", label: "Gross", format: "number", aggregate: "sum" },
+        { id: "sales", label: "Gross", format: "number", aggregate: "average" },
       ]}
       rows={[
         { region: "North", channel: "US", net_sales: 8, sales: 10 },
-        { region: "North", channel: "US", net_sales: 12, sales: 15 },
+        { region: "North", channel: "US", net_sales: 12, sales: 16 },
         { region: "North", channel: "US_net", net_sales: 2, sales: 3 },
-        { region: "South", channel: "US_net", net_sales: 4, sales: 6 },
+        { region: "South", channel: "US_net", net_sales: 4, sales: 7 },
       ]}
       groupBy={["region"]}
       pivotBy="channel"
@@ -156,9 +156,28 @@ test("pivots keep separate measures, empty intersections and grand totals", asyn
       (row) => Array.from(row.querySelectorAll(".ag-cell"), (cell) => cell.textContent),
     );
     expect(values).toEqual([
-      ["20", "25", "2", "3"],
-      ["", "", "4", "6"],
-      ["20", "25", "6", "9"],
+      ["20", "13", "2", "3"],
+      ["", "", "4", "7"],
+      ["20", "13", "6", "5"],
     ]);
   });
+});
+
+test("pivot amounts retain updated precision when only the rows change", async () => {
+  bootstrapAdvancedGrid({ allowMissingLicense: true });
+  const props: GroupedGridProps = {
+    columns: [
+      { id: "region", label: "Region", format: "text" },
+      { id: "stage", label: "Stage", format: "text" },
+      { id: "amount", label: "Amount", format: "number", aggregate: "sum" },
+    ],
+    rows: [{ region: "North", stage: "Sold", amount: 1 }],
+    groupBy: ["region"],
+    pivotBy: "stage",
+  };
+  const { container, rerender } = render(<GroupedGrid {...props} />);
+  const amount = () => container.querySelector(".ag-center-cols-container .ag-cell")?.textContent;
+  await waitFor(() => expect(amount()).toBe("1"));
+  rerender(<GroupedGrid {...props} rows={[{ region: "North", stage: "Sold", amount: 1.25 }]} />);
+  await waitFor(() => expect(amount()).toBe("1.25"));
 });

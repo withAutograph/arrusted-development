@@ -97,7 +97,7 @@ export function createGroupedGridFormatter(
   const numericFormat = column.format;
   return (value, aggregated = false) => {
     const number = aggregateNumber(value);
-    if (number === null) return GROUPED_GRID_EMPTY_VALUE;
+    if (number === null) return aggregated ? "" : GROUPED_GRID_EMPTY_VALUE;
     if (aggregated && column.aggregate === "count") {
       return formatTableNumber(number, {
         type: "number",
@@ -146,7 +146,17 @@ export function buildGroupedGridColumnDefs(
     const def: ColDef<GroupedGridRow> = {
       // AG Grid joins pivot keys and measure IDs with "_". Use a distinct,
       // delimiter-free suffix so US + net_sales cannot collide with US_net + sales.
-      colId: spec.pivotBy && column.aggregate ? `measure:${index}` : column.id,
+      // Pivot results copy the formatter, so invalidate them when the scale or unit changes.
+      colId:
+        spec.pivotBy && column.aggregate
+          ? [
+              "measure",
+              index,
+              column.format,
+              column.currency,
+              columnFractionDigits(column, spec.rows),
+            ].join(":")
+          : column.id,
       field: column.id,
       ...(column.id === spec.pivotBy ? { pivot: true } : {}),
       headerName: groupedGridHeaderName(column),
