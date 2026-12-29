@@ -194,6 +194,7 @@ export function isAgentGrantServerEndpoint(request: { method: string; pathname: 
 /** The plain-words capability list a consent page shows. */
 export const AGENT_GRANT_ALLOWED = [
   "Read records and aggregates in your canvas sessions",
+  "See recent published changes and pending draft summaries you can read if the app allows it",
   "Inspect saved drafts you can read in Review if the app allows it",
   "Stage and unstage any staged value, yours too (you can restore yours)",
   "Change a session's as-of date and arrange its canvas",

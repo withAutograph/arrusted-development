@@ -2554,6 +2554,15 @@ changed, refresh before trying again. This discards only unavailable new
 rows and returns just the revision. Remove incoming staged links first.
 Restore access before removing a row with a private discussion.
 
+The starter exposes `recent_activity` on standard work-session connections.
+It returns the latest 100 readable pending and published change sets at most,
+including their IDs, status, source kind, timestamps and affected record count.
+A full page sets `older_changes_possible`. Report that limit when summarizing.
+Counts are per change set and may overlap. Private staging, discussions, notes,
+actor IDs and source references are excluded. Custom hosts opt in separately
+with `grant.canReadRecentActivity` and must return current roles from
+`recheck` for `drafts.recentActivity`. This grants no decision or write access.
+
 Use `inspect_draft` with the exact `change_set_id` to read a saved proposal
 before acting on it. The connected person must still be able to read it,
 and the host can restrict that access. Inspection requires neither submission

@@ -26,7 +26,8 @@ export type InstructedAction =
   | { kind: "publish"; sessionId: string }
   | { kind: "approve"; draftId: number }
   | { kind: "revise"; draftId: number }
-  | { kind: "inspect" };
+  | { kind: "inspect" }
+  | { kind: "activity" };
 
 /** An already verified agent: the route authenticates the user before building this. */
 export type WorkSessionMcpInput = {
@@ -50,6 +51,8 @@ export type WorkSessionMcpInput = {
   canReviseDraft?: boolean;
   /** The turn context enforces the person's current draft read access. */
   canInspectDraft?: boolean;
+  /** Opt in only when the turn context enforces current activity read access. */
+  canReadRecentActivity?: boolean;
   /** Opens the platform agent context for one turn (one turn per tool call). */
   contextForTurn: (turnId: string, action?: InstructedAction) => DataContext;
   server?: { name: string; version: string };
@@ -430,6 +433,48 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
           content: [{ type: "text", text: JSON.stringify(payload) }],
           ...(result.ok ? {} : { isError: true }),
         };
+      },
+    );
+  }
+  if (input.canReadRecentActivity === true) {
+    server.registerTool(
+      "recent_activity",
+      {
+        title: "Recent changes",
+        description:
+          "List up to 100 recent published changes and pending drafts you can read, newest first. These are change sets, not unique records. If older_changes_possible is true, disclose that older activity may be missing. No private staging or field values.",
+        inputSchema: z.strictObject({}),
+        annotations: { readOnlyHint: true, destructiveHint: false },
+      },
+      async () => {
+        try {
+          const client = createDataClient(
+            input.definition,
+            input.contextForTurn(randomUUID(), { kind: "activity" }),
+          );
+          const limit = 100;
+          const rows = await client.drafts.recentActivity({
+            limit,
+            statuses: ["mainline", "draft"],
+          });
+          const entries = rows.map((row) => ({
+            change_set_id: row.change_set_id,
+            status: row.status,
+            source_kind: row.source_kind,
+            created_at: row.created_at,
+            applied_at: row.applied_at,
+            touched_record_count: row.touched_record_count,
+          }));
+          const text = JSON.stringify({ entries, older_changes_possible: entries.length >= limit });
+          return { content: [{ type: "text", text }] };
+        } catch (error) {
+          const denied = toolError(error).error.code === "authorization_denied";
+          const text = JSON.stringify({
+            code: denied ? "authorization_denied" : "tool_failed",
+            message: "Recent activity could not be read.",
+          });
+          return { isError: true, content: [{ type: "text", text }] };
+        }
       },
     );
   }
