@@ -1,4 +1,4 @@
-import { StrictMode, useRef, useState } from "react";
+import { StrictMode, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import type { Schema, VisibleRecord } from "@contracts";
@@ -34,6 +34,7 @@ const schema: Schema = {
 };
 const initialRows: VisibleRecord[] = ["Bravo", "Alpha", "Locked"].map((name) => ({
   record_id: name,
+  version_id: `${name}-v1`,
   effective_start: "2026-01-01",
   values: {
     name: { type: "text", value: name },
@@ -61,6 +62,10 @@ function HostToolbar() {
   const stageGeneration = useRef(0);
   const stageHold = useRef<{ wait: Promise<void>; release: () => void } | null>(null);
   const [rows, setRows] = useState(initialRows);
+  const rowsRef = useRef(rows);
+  useLayoutEffect(() => {
+    rowsRef.current = rows;
+  }, [rows]);
   const [staging, setStaging] = useState(0);
   const [pending, setPending] = useState(pendingRef.current);
   const [saves, setSaves] = useState<HostStagedCell[][]>([]);
@@ -70,6 +75,7 @@ function HostToolbar() {
   const [singleClickEdit, setSingleClick] = useState(true);
   const [highlightEditableCells, setHighlight] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [conflicts, setConflicts] = useState(0);
 
   function updatePending(next: HostStagedCell[]) {
     pendingRef.current = next;
@@ -113,6 +119,20 @@ function HostToolbar() {
     );
   }
 
+  function refreshRow(rowKey: string) {
+    setRows((current) =>
+      current.map((row) =>
+        row.record_id === rowKey
+          ? {
+              ...row,
+              version_id: `${row.version_id}+`,
+              values: { ...row.values, quantity: { type: "number", value: "40" } },
+            }
+          : row,
+      ),
+    );
+  }
+
   const { controller, surfaceProps } = useEditableRowVersionGridPreview({
     modelId: "stock",
     model: "stock",
@@ -137,6 +157,27 @@ function HostToolbar() {
           try {
             if ((await commitActiveEdit()) && pendingRef.current.length > 0) {
               const saved = pendingRef.current;
+              const isStale = saved.some(
+                (edit) =>
+                  rowsRef.current.find((row) => row.record_id === edit.rowKey)?.version_id !==
+                  edit.baseVersion,
+              );
+              if (isStale) {
+                setConflicts((count) => count + 1);
+                return;
+              }
+              setRows((current) =>
+                current.map((row) => {
+                  const edits = saved.filter((edit) => edit.rowKey === row.record_id);
+                  if (!edits.length) return row;
+                  const values = { ...row.values };
+                  for (const edit of edits) {
+                    if (edit.value === null) delete values[edit.fieldId];
+                    else values[edit.fieldId] = edit.value;
+                  }
+                  return { ...row, version_id: `${row.version_id}+`, values };
+                }),
+              );
               setSaves((current) => [...current, saved]);
               updatePending([]);
             }
@@ -164,6 +205,8 @@ function HostToolbar() {
       <button onClick={() => setHighlight((current) => !current)}>Switch highlight</button>
       <button onClick={() => adjustLimit(10)}>Raise limit</button>
       <button onClick={() => adjustLimit(-10)}>Lower limit</button>
+      <button onClick={() => refreshRow("Alpha")}>Refresh Alpha</button>
+      <button onClick={() => refreshRow("Bravo")}>Refresh Bravo</button>
       <button
         onClick={() => {
           if (stageHold.current) {
@@ -182,6 +225,7 @@ function HostToolbar() {
       <output aria-label="Saves">{JSON.stringify(saves)}</output>
       <output aria-label="Stages">{stages}</output>
       <output aria-label="Reverts">{reverts}</output>
+      <output aria-label="Version conflicts">{conflicts}</output>
       <div style={{ width: 850, height: 400 }} className="h-full w-full">
         <TieredEditableRowVersionGrid
           {...surfaceProps}

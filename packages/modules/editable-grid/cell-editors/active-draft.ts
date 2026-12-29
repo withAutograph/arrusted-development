@@ -6,6 +6,7 @@ import type { FieldValue, VisibleRecord } from "@contracts";
 export type EditorDraft = {
   rowKey: string;
   fieldId: string;
+  versionId: VisibleRecord["version_id"];
   text: string;
   // The primitive the existing column setter accepts. Undefined indicates a parse error.
   value: string | undefined;
@@ -36,6 +37,7 @@ export function useTrackedDraft(
   const initial = useRef<EditorDraft>({
     rowKey: props.data?.record_id ?? "",
     fieldId: column.getColId(),
+    versionId: props.data?.version_id,
     text: initialText,
     value: parse(initialText),
     type,

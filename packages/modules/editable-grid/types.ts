@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import type {
+  CellEditingStartedEvent,
+  CellEditingStoppedEvent,
   ColDef,
   GridReadyEvent,
   IRowNode,
@@ -165,6 +167,8 @@ export type StageBulkUpdateResult =
 export type ActiveGridEdit = {
   rowKey: string;
   fieldId: FieldId;
+  /** Original record version, when the host supplied versioned rows. */
+  baseVersion?: RecordId;
   /** The raw input for text and numeric editors. Other editors finish inside the grid. */
   draft: string | null;
   valid: boolean;
@@ -268,6 +272,8 @@ export type HostStagedCell = {
   fieldId: FieldId;
   value: FieldValue | null;
   prior: FieldValue | null;
+  /** The record's original version for this set of pending edits. */
+  baseVersion?: RecordId;
   source?: "user" | "agent" | "import";
   // The entry has left the host's pending set (reverted, discarded or saved)
   // and the host has not read the value beneath yet: the cell keeps showing
@@ -294,6 +300,8 @@ export type HostStaging = {
     rowKey: string;
     fieldId: FieldId;
     value: FieldValue | null;
+    /** Original record version for the host's conditional write. */
+    baseVersion?: RecordId;
   }) => void | Promise<unknown>;
   onRevert: (cell: { rowKey: string; fieldId: FieldId }) => void;
 };
@@ -401,8 +409,12 @@ export type EditableRowVersionGridSurfaceProps = {
   highlightEditableCells?: boolean;
   /** @internal Host-toolbar coordination from the grid hook. */
   trackActiveEdit?: boolean;
-  /** @internal Synchronizes an open picker with the host toolbar. */
-  onCellEditingChanged?: () => void;
+  /** @internal Tracks the editing cell for host staging. */
+  onCellEditingChanged?: (
+    event:
+      | CellEditingStartedEvent<VisibleRecord | MetaRowMarker>
+      | CellEditingStoppedEvent<VisibleRecord | MetaRowMarker>,
+  ) => void;
   isFullWidthRow: (params: IsFullWidthRowParams<VisibleRecord | MetaRowMarker>) => boolean;
   fullWidthCellRendererParams: {
     effectiveDateReadOnly?: boolean;
