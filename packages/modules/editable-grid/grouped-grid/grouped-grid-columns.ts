@@ -97,7 +97,7 @@ export function createGroupedGridFormatter(
   const numericFormat = column.format;
   return (value, aggregated = false) => {
     const number = aggregateNumber(value);
-    if (number === null) return aggregated ? "" : GROUPED_GRID_EMPTY_VALUE;
+    if (number === null) return GROUPED_GRID_EMPTY_VALUE;
     if (aggregated && column.aggregate === "count") {
       return formatTableNumber(number, {
         type: "number",
@@ -146,17 +146,7 @@ export function buildGroupedGridColumnDefs(
     const def: ColDef<GroupedGridRow> = {
       // AG Grid joins pivot keys and measure IDs with "_". Use a distinct,
       // delimiter-free suffix so US + net_sales cannot collide with US_net + sales.
-      // Pivot results copy the formatter, so invalidate them when the scale or unit changes.
-      colId:
-        spec.pivotBy && column.aggregate
-          ? [
-              "measure",
-              index,
-              column.format,
-              column.currency,
-              columnFractionDigits(column, spec.rows),
-            ].join(":")
-          : column.id,
+      colId: spec.pivotBy && column.aggregate ? `measure:${index}` : column.id,
       field: column.id,
       ...(column.id === spec.pivotBy ? { pivot: true } : {}),
       headerName: groupedGridHeaderName(column),
@@ -166,6 +156,8 @@ export function buildGroupedGridColumnDefs(
         // that cell blank rather than print the placeholder on every group.
         const aggregated = Boolean(params.node?.group || params.node?.footer);
         if (aggregated && (params.value === null || params.value === undefined)) return "";
+        // Empty averages arrive as { count: 0, value: null }.
+        if (spec.pivotBy && aggregated && aggregateNumber(params.value) === null) return "";
         return format(params.value, aggregated);
       },
       cellClassRules: {

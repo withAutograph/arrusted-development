@@ -48,6 +48,15 @@ describe("validateGroupedGridSpec", () => {
 
   it("allows a pivot only on a separate dimension with a measure", () => {
     const spec = { ...baseSpec(), groupBy: ["region"], pivotBy: "group" };
+    expect(() =>
+      validateGroupedGridSpec({
+        ...spec,
+        rows: [
+          { region: "North", group: "constructor", amount: 1 },
+          { region: "South", group: "retail", amount: 2 },
+        ],
+      }),
+    ).toThrow(/reserved key/);
     const validated = validateGroupedGridSpec(spec);
     expect(validated.pivotBy).toBe("group");
     for (const pivotBy of ["missing", "region", "amount", null]) {

@@ -170,14 +170,17 @@ test("pivot amounts retain updated precision when only the rows change", async (
       { id: "region", label: "Region", format: "text" },
       { id: "stage", label: "Stage", format: "text" },
       { id: "amount", label: "Amount", format: "number", aggregate: "sum" },
+      { id: "units", label: "Units", format: "number", aggregate: "sum" },
     ],
-    rows: [{ region: "North", stage: "Sold", amount: 1 }],
+    rows: [{ region: "North", stage: "Sold", units: 9, amount: 1 }],
     groupBy: ["region"],
     pivotBy: "stage",
   };
   const { container, rerender } = render(<GroupedGrid {...props} />);
   const amount = () => container.querySelector(".ag-center-cols-container .ag-cell")?.textContent;
   await waitFor(() => expect(amount()).toBe("1"));
-  rerender(<GroupedGrid {...props} rows={[{ region: "North", stage: "Sold", amount: 1.25 }]} />);
+  rerender(
+    <GroupedGrid {...props} rows={[{ region: "North", stage: "Sold", units: 9, amount: 1.25 }]} />,
+  );
   await waitFor(() => expect(amount()).toBe("1.25"));
 });

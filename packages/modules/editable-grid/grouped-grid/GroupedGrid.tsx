@@ -26,6 +26,7 @@ import {
   buildGroupedGridAutoGroupColumnDef,
   buildGroupedGridColumnDefs,
   countTopLevelGroups,
+  columnFractionDigits,
   GROUPED_GRID_EMPTY_VALUE,
 } from "./grouped-grid-columns";
 import {
@@ -85,9 +86,24 @@ export function GroupedGrid(props: GroupedGridProps) {
   const apiRef = useRef<GridApi<GroupedGridRow> | null>(null);
 
   const columnDefs = useMemo(() => {
-    if (pivotBy !== undefined) checkPivotColumn(columns, groupBy, pivotBy);
+    if (pivotBy !== undefined) checkPivotColumn(columns, groupBy, pivotBy, rows);
     return buildGroupedGridColumnDefs({ columns, rows, groupBy, pivotBy });
   }, [columns, rows, groupBy, pivotBy]);
+  // AG Grid caches result formatters. Rebuild all measures together when a
+  // scale or unit changes so a refreshed column doesn't jump to the end.
+  const pivotKey = useMemo(() => {
+    if (pivotBy === undefined) return undefined;
+    const measures = columns.filter((column) => column.aggregate);
+    return JSON.stringify([
+      pivotBy,
+      measures.map((column) => [
+        column.id,
+        column.format,
+        column.currency,
+        columnFractionDigits(column, rows),
+      ]),
+    ]);
+  }, [pivotBy, columns, rows]);
   const autoGroupColumnDef = useMemo<ColDef<GroupedGridRow>>(() => {
     const base = buildGroupedGridAutoGroupColumnDef({ columns, groupBy, groupColumnLabel });
     return {
@@ -165,7 +181,7 @@ export function GroupedGrid(props: GroupedGridProps) {
       </div>
       <div id={gridId} className="min-w-0" style={height ? { height } : undefined}>
         <AgGridReact<GroupedGridRow>
-          key={pivotBy}
+          key={pivotKey}
           pivotMode={pivotBy !== undefined}
           theme={GroupedGridTheme}
           rowData={rows}
