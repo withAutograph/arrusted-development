@@ -4,7 +4,7 @@ Unified runtime, schema compiler CLI, authentication helpers, and UI components 
 
 ## Install
 
-This guide describes the 0.4.1 package. See [Upgrading from 0.4.0](#upgrading-from-040-to-041) for existing apps.
+This guide describes the 0.4.2 package. See [Upgrading from 0.4.1](#upgrading-from-041-to-042) for existing apps.
 
 You need
 
@@ -14,10 +14,10 @@ You need
 - PostgreSQL client tools (`psql`, `pg_dump`, and `pg_restore`) at least as new as your server for local restore points and undo (auto-resolved from `PATH` or standard versioned directories such as `/opt/homebrew/opt/postgresql@<major>/bin` and `/usr/lib/postgresql/<major>/bin`).
 - An Apple silicon Mac or x64 Linux for the prebuilt `schema-compiler` and `cue` binaries. They install automatically through `@arrusted/cli-darwin-arm64` and `@arrusted/cli-linux-x64`. On another platform, set `ARRUSTED_SCHEMA_COMPILER_BIN` and `ARRUSTED_CUE_BIN` to your own builds.
 
-Once 0.4.1 is on npm, start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
+Start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
 
 ```bash
-bunx arrusted@0.4.1 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
+bunx arrusted@0.4.2 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
 ```
 
 It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`. Then follow [the first sign-in steps](#sign-in-as-the-first-approver).
@@ -971,6 +971,22 @@ The helper uses the local calendar if called without a zone. Unconfigured
 starter browsers use their own day and server tools use UTC. An invalid
 zone throws instead of silently shifting a date. Explicit dates, saved
 sessions and audit timestamps are unchanged.
+
+## Upgrading from 0.4.1 to 0.4.2
+
+1. If your app uses Grid or Charts, [pin the packages in the app](#pin-grid-and-charts-in-the-app)
+   before upgrading. They are now peers. Include matching Enterprise packages
+   for any advanced features you use.
+2. Back up the database and rehearse on a copy. Install `arrusted@0.4.2`,
+   then run `bunx arrusted compile` and `bunx arrusted migrate` to install
+   the new history and membership checks. Verify existing drafts and the
+   roles your app uses before switching traffic.
+3. For a [host-managed grid](#host-managed-grid-toolbars), pass the original
+   version through staging and use it for conditional saves. A refreshed
+   row can be newer than the value someone started editing.
+4. Run [`bunx arrusted skills refresh`](#refresh-coding-agent-skills) in a
+   scaffolded app. Review the backup before reapplying local changes.
+   The command leaves your app's `AGENTS.md` intact.
 
 ## Upgrading from 0.4.0 to 0.4.1
 

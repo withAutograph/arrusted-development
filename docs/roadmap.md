@@ -6,13 +6,13 @@
 
 ---
 
-## Current State (`0.4.0` Published, `0.4.1` In Repository)
+## Current State (`0.4.1` Published, `0.4.2` In Repository)
 
-The repository packages are prepared for verification at `0.4.1` and remain unpublished.
-See the [0.4.1 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-040-to-041)
+The repository packages are prepared for verification at `0.4.2` and remain unpublished.
+See the [0.4.2 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-041-to-042)
 before testing on a copy of an existing app.
 
-See the [quick start](../README.md#quick-start) to create an app with `0.4.0` or the
+See the [quick start](../README.md#quick-start) to create an app with `0.4.1` or the
 [source setup](../README.md#working-from-source) to run from this checkout.
 For existing apps, see the [0.4 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-030-to-040)
 and [changelog](../CHANGELOG.md).
@@ -20,9 +20,9 @@ The completed items below record what each change delivered at the time. Use the
 [contracts](contracts.md) for current behavior, including agent permissions.
 
 - **Published on npm (`latest`, Sigstore provenance via OIDC Trusted Publishing):**
-  - `arrusted@0.4.0` (consolidated unscoped package: core, auth, UI, Canvas, MCP)
-  - `@arrusted/cli-darwin-arm64@0.4.0`
-  - `@arrusted/cli-linux-x64@0.4.0`
+  - `arrusted@0.4.1` (consolidated unscoped package: core, auth, UI, Canvas, MCP)
+  - `@arrusted/cli-darwin-arm64@0.4.1`
+  - `@arrusted/cli-linux-x64@0.4.1`
 - **Packaging & Runtime:**
   - Single unscoped `arrusted` package with layered `arrusted/ui/styles.css` + opt-in `arrusted/ui/base.css`, SSR-safe `arrusted/canvas`, Node-safe `arrusted/canvas/server`, `arrusted/auth/{agent,ui}`, MIT `ag-charts-community` default, and packaged `assets/mcp-app.html`.
   - `migrate.ts`, `restore-points.ts`, and `migration-lock.ts` live canonically under `packages/arrusted/arrusted/src/`; starter `app/` consumes `arrusted/*`.

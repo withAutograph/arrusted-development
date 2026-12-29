@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.4.1] — Prepared for verification, unpublished
+## [0.4.2] — Prepared for verification, unpublished
+
+### Upgrading from 0.4.1
+- Apps using Grid or Charts now supply compatible peer dependencies. [Pin them before upgrading](packages/arrusted/arrusted/README.md#upgrading-from-041-to-042), then compile and migrate on a database copy.
+
+### Added
+- Use one published membership list to authorize parent records and related records with separate `member_of` grants. Set `field: "$id"` on the parent grant. Revocation applies to subsequent operations, including historical reads and retries.
+- Explain a stored value with `fieldHistory` and let connected agents request up to 100 permitted changes with `recent_activity`.
+- Host-managed grids expose active validation, per-cell Revert, editable styling and the original version for conditional saves. Opt into single-column paste to validate the whole column before staging. Read-only grouped grids support `pivotBy`.
+- Read a failed constraint's ID and affected fields through `KernelFailure.constraintViolation` and `toFormError`.
+- Refresh bundled coding-agent guides with `arrusted skills refresh`. The guides direct agents to existing components before writing UI.
+
+## [0.4.1] — 2026-12-29
 
 ### Upgrading from 0.4.0
 - Recompile and migrate on a database copy first to install the updated activity filter. Review the [upgrade notes](packages/arrusted/arrusted/README.md#upgrading-from-040-to-041) for existing starter files, custom grids and forms.
