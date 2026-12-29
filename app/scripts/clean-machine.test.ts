@@ -1348,6 +1348,7 @@ suite(
         devDependencies?: unknown;
         dependencies?: Record<string, string>;
         peerDependencies?: Record<string, string>;
+        peerDependenciesMeta?: Record<string, { optional?: boolean }>;
         optionalDependencies?: Record<string, string>;
       };
       expect(manifest.version).toBe(expectedPackageVersion);
@@ -1379,8 +1380,22 @@ suite(
           "@arrusted/cli-darwin-arm64": expectedPackageVersion,
           "@arrusted/cli-linux-x64": expectedPackageVersion,
         });
-        expect(manifest.dependencies).not.toHaveProperty("ag-grid-enterprise");
-        expect(manifest.peerDependencies?.["ag-grid-enterprise"]).toBe("33.3.0");
+        const visualizationPeers = {
+          "ag-charts-community": "^14.1.0",
+          "ag-charts-enterprise": "^14.1.0",
+          "ag-charts-react": "^14.1.0",
+          "ag-grid-community": "^33.3.0",
+          "ag-grid-enterprise": "^33.3.0",
+          "ag-grid-react": "^33.3.0",
+        };
+        for (const [name, range] of Object.entries(visualizationPeers)) {
+          expect(manifest.dependencies).not.toHaveProperty(name);
+          expect(manifest.optionalDependencies).not.toHaveProperty(name);
+          expect(manifest.peerDependencies?.[name]).toBe(range);
+          expect(manifest.peerDependenciesMeta?.[name]?.optional ?? false).toBe(
+            name.endsWith("-enterprise"),
+          );
+        }
       }
       if (manifest.name.startsWith("@arrusted/cli-")) {
         expect(archiveEntries).toContain("package/bin/schema-compiler");
@@ -1411,6 +1426,10 @@ suite(
             build: "next build",
           },
           dependencies: {
+            "ag-charts-community": rootCatalog["ag-charts-community"],
+            "ag-charts-react": rootCatalog["ag-charts-react"],
+            "ag-grid-community": rootCatalog["ag-grid-community"],
+            "ag-grid-react": rootCatalog["ag-grid-react"],
             arrusted: `file:${tarballByPkg.arrusted}`,
             "better-auth": rootCatalog["better-auth"],
             next: rootCatalog.next,
@@ -1439,6 +1458,7 @@ suite(
     );
 
     runClean(path.join(isolatedBinDir, "bun"), ["install"], { cwd: consumerDir });
+    expect(existsSync(path.join(consumerDir, "node_modules/ag-charts-enterprise"))).toBe(false);
     expect(existsSync(path.join(consumerDir, "node_modules/ag-grid-enterprise"))).toBe(false);
     expect(
       existsSync(path.join(consumerDir, "node_modules", hostCliPkgName, "bin/schema-compiler")),
@@ -1448,16 +1468,27 @@ suite(
     );
     expect(existsSync(path.join(consumerDir, "node_modules", otherCliPkgName))).toBe(false);
 
-    // Exercise the two public subpaths through the installed package, with no
-    // workspace resolution and no optional UI or provider setup.
+    // Check toolkit resolution and exercise the currency subpaths through
+    // the installed package with no workspace resolution.
     runClean(
       path.join(isolatedBinDir, "node"),
       [
         "--input-type=module",
         "-e",
         `import assert from "node:assert/strict";
+         import { createRequire } from "node:module";
          import * as currency from "arrusted/currency";
          import { createCurrencyRateStore } from "arrusted/currency/server";
+         const require = createRequire(import.meta.url);
+         for (const [family, surface] of [["ag-grid", "arrusted/ui"], ["ag-charts", "arrusted/canvas"]]) {
+           const community = family + "-community";
+           const react = family + "-react";
+           const fromArrusted = createRequire(require.resolve(surface));
+           const fromReact = createRequire(require.resolve(react));
+           assert.equal(fromArrusted.resolve(react), require.resolve(react));
+           assert.equal(fromArrusted.resolve(community), require.resolve(community));
+           assert.equal(fromReact.resolve(community), require.resolve(community));
+         }
          assert.equal(typeof createCurrencyRateStore, "function");
          assert.equal(currency.createCurrencyRateStore, undefined);
          const request = { sourceCurrency: "USD", targetCurrency: "USD", asOf: "2026-01-01" };
@@ -2176,7 +2207,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     //    - With NEXT_PUBLIC_AG_GRID_LICENSE_KEY set, `tsc --noEmit` & `next build` succeed!
     runClean(
       path.join(isolatedBinDir, "bun"),
-      ["add", `ag-grid-enterprise@${rootCatalog["ag-grid-enterprise"]}`],
+      ["add", "--exact", `ag-grid-enterprise@${rootCatalog["ag-grid-enterprise"]}`],
       { cwd: consumerDir },
     );
 
