@@ -22,6 +22,10 @@ comes from the compiler and the migrator, not from the builder reading a plan.
 
 ## 0. Know what exists
 
+For a page or control, read the [UI guide](../design-app/references/ui-composition.md)
+and inspect the installed `arrusted/ui` exports **before writing JSX**. Include
+the component mapping in the plan and check it in review.
+
 - Read `schema/app.cue`, `app/(sections)/` and `features/`, so you
   reuse tables and pages instead of duplicating them.
 - If this comes from `design-app`, read `features/<section>/BRIEF.md`.

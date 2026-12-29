@@ -1,18 +1,27 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readlinkSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseEnv } from "node:util";
-import { createApp, isValidGithubRepo, slugifyAppId, slugifyPackageName } from "../src/create";
+import {
+  createApp,
+  refreshSkills,
+  isValidGithubRepo,
+  slugifyAppId,
+  slugifyPackageName,
+} from "../src/create";
 import { runCoreCli } from "../src/cli";
 import { runtimeRoles } from "../src/migrate";
 
@@ -287,6 +296,61 @@ describe("arrusted create", () => {
         github: "-bad/repo",
       }),
     ).toThrow(/Invalid GitHub repository/);
+  });
+
+  it("refreshes the bundled files and preserves local work with either Claude layout", () => {
+    const root = path.join(makeTempDir("refresh-"), "inventory");
+    createApp({ directory: root, name: "Inventory", brief: "Track stock", git: false });
+    const skills = path.join(root, ".agents/skills");
+    const claude = path.join(root, ".claude/skills");
+    const guide = "design-app/references/ui-composition.md";
+    const original = readFileSync(path.join(skills, guide), "utf8");
+    expect(readFileSync(path.join(root, "AGENTS.md"), "utf8")).toContain(guide);
+    for (const file of [
+      "design-app/SKILL.md",
+      "add-section/SKILL.md",
+      "add-section/references/add-page.md",
+    ]) {
+      expect(readFileSync(path.join(skills, file), "utf8")).toContain("ui-composition.md");
+    }
+    writeFileSync(path.join(root, "AGENTS.md"), "App instructions");
+    mkdirSync(path.join(skills, "local"));
+    writeFileSync(path.join(skills, "local/SKILL.md"), "Custom skill");
+    writeFileSync(path.join(skills, guide), "App-specific advice");
+    rmSync(path.join(skills, "deploy/SKILL.md"));
+    const { updated, backup } = refreshSkills(root);
+    expect(updated).toBe(2);
+    expect(readFileSync(path.join(backup!, ".agents/skills", guide), "utf8")).toBe(
+      "App-specific advice",
+    );
+    expect(readFileSync(path.join(claude, guide), "utf8")).toBe(original);
+    expect(existsSync(path.join(skills, "deploy/SKILL.md"))).toBe(true);
+    expect(readFileSync(path.join(skills, "local/SKILL.md"), "utf8")).toBe("Custom skill");
+    expect(readFileSync(path.join(root, "AGENTS.md"), "utf8")).toBe("App instructions");
+    expect(refreshSkills(root)).toEqual({ updated: 0, backup: undefined });
+
+    rmSync(claude);
+    cpSync(skills, claude, { recursive: true });
+    writeFileSync(path.join(claude, guide), "Claude-specific advice");
+    const fallback = refreshSkills(root);
+    expect(fallback.updated).toBe(1);
+    expect(readFileSync(path.join(fallback.backup!, ".claude/skills", guide), "utf8")).toBe(
+      "Claude-specific advice",
+    );
+    expect(readFileSync(path.join(claude, guide), "utf8")).toBe(original);
+  });
+
+  it("checks the app and refuses linked skill folders before refreshing", () => {
+    const root = makeTempDir("refresh-guard-");
+    expect(() => refreshSkills(root)).toThrow("arrusted.app.json");
+    writeFileSync(path.join(root, "arrusted.app.json"), "{}");
+    const skills = path.join(root, ".agents/skills");
+    mkdirSync(skills, { recursive: true });
+    const shared = makeTempDir("external-skill-");
+    symlinkSync(shared, path.join(skills, "design-app"), "dir");
+    expect(() => refreshSkills(root)).toThrow("design-app");
+    expect(existsSync(path.join(shared, "SKILL.md"))).toBe(false);
+    expect(existsSync(path.join(skills, "add-section"))).toBe(false);
   });
 
   it("supports non-interactive CLI create via runCoreCli", async () => {

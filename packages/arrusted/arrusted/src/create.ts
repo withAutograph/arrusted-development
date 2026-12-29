@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -126,6 +128,68 @@ function resolveStarterSources(explicitStarterDir?: string): {
   throw new Error(
     "Could not locate arrusted starter assets. Reinstall arrusted or run `bun run build` in packages/arrusted/arrusted.",
   );
+}
+
+// Refresh only files shipped by this version. Never delete extra app files or
+// follow a directory link into another project. Plan before writing any files.
+export function refreshSkills(root: string) {
+  if (!existsSync(path.join(root, "arrusted.app.json"))) {
+    throw new Error("Run arrusted skills refresh from the app root containing arrusted.app.json.");
+  }
+  const { skillsDir } = resolveStarterSources();
+  const changes: Array<{ source: string; target: string; replace: boolean }> = [];
+  function checkDirectory(dir: string) {
+    const stat = lstatSync(dir, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory())
+      throw new Error(`Expected a directory at ${dir}. Check links before refreshing.`);
+    return !!stat;
+  }
+  function collect(source: string, target: string) {
+    checkDirectory(target);
+    for (const entry of readdirSync(source, { withFileTypes: true })) {
+      if (!starterSkillFilter(entry.name)) continue;
+      const from = path.join(source, entry.name);
+      const to = path.join(target, entry.name);
+      if (entry.isDirectory()) {
+        collect(from, to);
+      } else if (entry.isFile()) {
+        const old = lstatSync(to, { throwIfNoEntry: false });
+        if (old && (!old.isFile() || old.nlink > 1))
+          throw new Error(`Cannot replace linked or special file: ${to}`);
+        if (old && readFileSync(from).equals(readFileSync(to))) continue;
+        changes.push({ source: from, target: to, replace: !!old });
+      }
+    }
+  }
+
+  checkDirectory(path.join(root, ".agents"));
+  collect(skillsDir, path.join(root, ".agents/skills"));
+  // Some scaffolds have a real copy instead of the usual Claude symlink.
+  const claude = path.join(root, ".claude/skills");
+  if (
+    lstatSync(path.dirname(claude), { throwIfNoEntry: false })?.isDirectory() &&
+    lstatSync(claude, { throwIfNoEntry: false })?.isDirectory()
+  ) {
+    collect(skillsDir, claude);
+  }
+
+  let backup: string | undefined;
+  for (const { target, replace } of changes) {
+    if (!replace) continue;
+    if (!backup) {
+      const local = path.join(root, ".local");
+      if (!checkDirectory(local)) mkdirSync(local);
+      backup = mkdtempSync(path.join(local, "arrusted-skills-"));
+    }
+    const previous = path.join(backup, path.relative(root, target));
+    mkdirSync(path.dirname(previous), { recursive: true });
+    copyFileSync(target, previous);
+  }
+  for (const { source, target } of changes) {
+    mkdirSync(path.dirname(target), { recursive: true });
+    copyFileSync(source, target);
+  }
+  return { updated: changes.length, backup };
 }
 
 function defaultExecFile(command: string, args: string[], options: { cwd: string }): void {
@@ -313,6 +377,10 @@ function buildAgentsMd(name: string): string {
     "   - **Deploy to Vercel + Neon or undo a migration:** `.agents/skills/deploy/SKILL.md`",
     "3. For version-matched Next.js framework documentation, read `node_modules/next/dist/docs/` after `bun install`.",
     "",
+    "## Before writing UI",
+    "",
+    "Read [.agents/skills/design-app/references/ui-composition.md](.agents/skills/design-app/references/ui-composition.md) and check the installed `arrusted/ui` exports. In your plan, map controls to shared components. Explain any missing primitive in one sentence. Check that mapping again in review.",
+    "",
     "## Non-negotiable safety rules",
     "",
     "- **Never print passwords, `BETTER_AUTH_SECRET`, `MIGRATION_DATABASE_URL`, or `NEON_API_KEY` in chat.** Write generated secrets directly into ignored `.env.local` or `.env.migrate`.",
@@ -451,6 +519,7 @@ function buildStarterReadme(name: string, appId: string): string {
     "The starter uses `createSingleOrganizationAuth` from `arrusted/auth/agent` in `app/data/auth.ts` for browser sign-in and connected-agent grants. For a sign-in-only app, use `createAppAuth` from `arrusted/auth/server`.",
     "",
     "See `AGENTS.md`, `BRIEF.md`, and `.agents/skills/` (`design-app`, `add-section`, `add-integration`, `deploy`).",
+    "After upgrading Arrusted, run `bunx arrusted skills refresh` here to update the bundled skills. Review the diff and reapply local edits from the backup path it prints.",
     "",
   ].join("\n");
 }

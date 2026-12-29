@@ -5,6 +5,15 @@ Unless noted, import these components from `arrusted/ui`. The starter's global
 shared variants and tokens. Put interactive state and callbacks in a client
 component within the section.
 
+## Before writing JSX
+
+Check the exports and props in the installed `arrusted/ui` declarations.
+Include a short mapping in the plan or prototype brief. For example, use
+`KpiCard` for totals, `DataTable` for rows and `RecordDetailPanel` for details.
+For each custom control, give one sentence explaining the behavior the shared
+components cannot provide. Use semantic HTML for surrounding layout.
+In review, compare the actual imports and controls with the plan.
+
 ## Choose by task
 
 | Task | Start with |

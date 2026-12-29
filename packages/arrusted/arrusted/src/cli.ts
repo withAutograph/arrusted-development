@@ -6,7 +6,7 @@ import {
   compileSchema,
   type CompiledSchemaResult,
 } from "../../../generated-app-runtime/compile-schema";
-import { runCreateCli } from "./create";
+import { refreshSkills, runCreateCli } from "./create";
 import {
   identityMode,
   migrate,
@@ -134,6 +134,7 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
       [
         "Usage:",
         "  arrusted create [dir] [--name <name>] [--brief <text>] [--agent <claude|codex|cursor>] [--github <owner/repo>] [--deploy <yes|no>] [--no-git]",
+        "  arrusted skills refresh",
         "  arrusted compile [--schema <path>] [--out <dir>] [--catalog <file>]",
         "  arrusted migrate [apply] [--release <dir>] [--allow-retire]",
         "    ARRUSTED_IDENTITY=app uses app-managed identity (default: better-auth)",
@@ -143,6 +144,15 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
         "  arrusted auth people <add|set-role|reset-password|reset-link|remove> <email> [options]",
       ].join("\n"),
     );
+    return;
+  }
+
+  if (subcommand === "skills") {
+    if (rest.length !== 1 || rest[0] !== "refresh")
+      throw new Error("Usage: arrusted skills refresh");
+    const { updated, backup } = refreshSkills(process.cwd());
+    console.log(updated ? `Updated ${updated} skill files.` : "Arrusted skills are up to date.");
+    if (backup) console.log(`Review and reapply local edits from ${backup}`);
     return;
   }
 
