@@ -67,6 +67,8 @@ export type GroupedGridSpec = {
   rows: GroupedGridRow[];
   /** Ordered column ids. The first id is the outer group level. */
   groupBy: string[];
+  /** Split each aggregate into columns by this dimension instead of showing detail rows. */
+  pivotBy?: string;
   /** Header of the group column. Defaults to the group labels joined by " / ". */
   groupColumnLabel?: string;
   /** Levels open on first render. -1 opens every level. Defaults to 1. */
@@ -85,6 +87,23 @@ export function isNumericGroupedGridFormat(format: GroupedGridColumnFormat): boo
   return GROUPED_GRID_NUMERIC_FORMATS.includes(format);
 }
 
+export function checkPivotColumn(
+  columns: readonly GroupedGridColumn[],
+  groupBy: readonly string[],
+  pivotBy: string,
+  rows: readonly GroupedGridRow[],
+) {
+  const column = columns.find((candidate) => candidate.id === pivotBy);
+  if (!column) throw new Error("grouped grid pivotBy must name an existing column");
+  if (groupBy.includes(pivotBy) || column.aggregate)
+    throw new Error("grouped grid pivotBy must be separate from row groups and aggregates");
+  if (!columns.some((candidate) => candidate.aggregate))
+    throw new Error("grouped grid pivotBy requires an aggregate");
+  // AG Grid 33 looks up sparse pivot buckets on plain JavaScript objects.
+  if (rows.some((row) => Object.hasOwn(Object.prototype, String(row[pivotBy]))))
+    throw new Error("grouped grid pivotBy contains a reserved key. Rename the category.");
+}
+
 export function validateGroupedGridSpec(value: unknown): GroupedGridSpec {
   const spec = requireObject(value, "grouped grid");
   rejectUnknownKeys(
@@ -93,6 +112,7 @@ export function validateGroupedGridSpec(value: unknown): GroupedGridSpec {
       "columns",
       "rows",
       "groupBy",
+      "pivotBy",
       "groupColumnLabel",
       "defaultExpanded",
       "showGrandTotal",
@@ -135,6 +155,9 @@ export function validateGroupedGridSpec(value: unknown): GroupedGridSpec {
     throw new Error("grouped grid needs at least one column that is not in groupBy");
   }
 
+  const pivotBy =
+    spec.pivotBy === undefined ? undefined : requireString(spec.pivotBy, "grouped grid pivotBy");
+
   const rows = requireBoundedArray(
     spec.rows,
     "grouped grid rows",
@@ -142,6 +165,7 @@ export function validateGroupedGridSpec(value: unknown): GroupedGridSpec {
     (item, index) => validateRow(item, index, byId),
   );
 
+  if (pivotBy !== undefined) checkPivotColumn(columns, groupBy, pivotBy, rows);
   const groupColumnLabel = optionalBoundedString(
     spec.groupColumnLabel,
     "grouped grid groupColumnLabel",
@@ -176,6 +200,7 @@ export function validateGroupedGridSpec(value: unknown): GroupedGridSpec {
     columns,
     rows,
     groupBy,
+    ...(pivotBy !== undefined ? { pivotBy } : {}),
     ...(groupColumnLabel !== undefined ? { groupColumnLabel } : {}),
     ...(defaultExpanded !== undefined ? { defaultExpanded } : {}),
     ...(showGrandTotal !== undefined ? { showGrandTotal } : {}),

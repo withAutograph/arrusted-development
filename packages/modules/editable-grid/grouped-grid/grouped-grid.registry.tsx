@@ -29,7 +29,7 @@ export const groupedGridCompositionDefinition: CompositionDefinition<GroupedGrid
     importName: "GroupedGridComposition",
     importPath: "arrusted/ui/grid-advanced",
     description:
-      "Group serializable rows by an ordered list of column ids. Each column takes format: text, number, currency, percent, or date; numeric columns take sum, average, min, max or count. The host must call bootstrapAdvancedGrid() from arrusted/ui/grid-advanced first.",
+      "Group serializable rows by an ordered list of column ids. Optional pivotBy displays only grouped totals, split across the raw keys of one non-grouped dimension. Prefer a few descriptive text keys. Each column takes format: text, number, currency, percent, or date; numeric columns take sum, average, min, max or count. The host must call bootstrapAdvancedGrid() from arrusted/ui/grid-advanced first.",
     interactions: ["expandAll", "collapseAll", "sort"],
     example: {
       type: GROUPED_GRID_COMPOSITION_TYPE,

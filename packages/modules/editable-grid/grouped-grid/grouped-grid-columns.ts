@@ -133,19 +133,22 @@ export const GROUPED_GRID_NUMBER_CELL_CLASS = "grouped-grid-number";
 export const GROUPED_GRID_EMPTY_CELL_CLASS = "grouped-grid-empty";
 
 export function buildGroupedGridColumnDefs(
-  spec: Pick<GroupedGridSpec, "columns" | "rows" | "groupBy">,
+  spec: Pick<GroupedGridSpec, "columns" | "rows" | "groupBy" | "pivotBy">,
   locale = "en-US",
 ): ColDef<GroupedGridRow>[] {
   const groupIndex = new Map(spec.groupBy.map((id, index) => [id, index]));
-  return spec.columns.map((column) => {
+  return spec.columns.map((column, index) => {
     const format = createGroupedGridFormatter(column, spec.rows, locale);
     const numeric = isNumericGroupedGridFormat(column.format);
     const rowGroupIndex = groupIndex.get(column.id);
     const grouped = rowGroupIndex !== undefined;
 
     const def: ColDef<GroupedGridRow> = {
-      colId: column.id,
+      // AG Grid joins pivot keys and measure IDs with "_". Use a distinct,
+      // delimiter-free suffix so US + net_sales cannot collide with US_net + sales.
+      colId: spec.pivotBy && column.aggregate ? `measure:${index}` : column.id,
       field: column.id,
+      ...(column.id === spec.pivotBy ? { pivot: true } : {}),
       headerName: groupedGridHeaderName(column),
       ...(column.format === "text" ? { cellDataType: false } : {}),
       valueFormatter: (params: ValueFormatterParams<GroupedGridRow>) => {
@@ -153,6 +156,8 @@ export function buildGroupedGridColumnDefs(
         // that cell blank rather than print the placeholder on every group.
         const aggregated = Boolean(params.node?.group || params.node?.footer);
         if (aggregated && (params.value === null || params.value === undefined)) return "";
+        // Empty averages arrive as { count: 0, value: null }.
+        if (spec.pivotBy && aggregated && aggregateNumber(params.value) === null) return "";
         return format(params.value, aggregated);
       },
       cellClassRules: {

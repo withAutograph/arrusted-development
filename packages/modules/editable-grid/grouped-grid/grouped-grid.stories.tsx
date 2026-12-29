@@ -122,6 +122,15 @@ export const TwoLevels: Story = {
   args: twoLevelSpec,
 };
 
+export const PivotByGroup: Story = {
+  args: validateGroupedGridSpec({
+    ...twoLevelSpec,
+    groupBy: ["region"],
+    pivotBy: "group",
+    showGrandTotal: true,
+  }),
+};
+
 export const ThreeLevels: Story = {
   args: threeLevelSpec,
 };

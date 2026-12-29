@@ -50,6 +50,13 @@ function def(id: string) {
 }
 
 describe("buildGroupedGridColumnDefs", () => {
+  it("hands AG Grid just the selected pivot dimension and preserves the aggregate", () => {
+    const pivot = buildGroupedGridColumnDefs({ ...spec, groupBy: ["region"], pivotBy: "group" });
+    expect(pivot.filter((column) => column.pivot).map((column) => column.field)).toEqual(["group"]);
+    expect(pivot.find((column) => column.field === "amount")?.aggFunc).toBe("sum");
+    expect(buildGroupedGridColumnDefs(spec).some((column) => column.pivot)).toBe(false);
+  });
+
   it("marks groupBy columns as hidden row groups in groupBy order", () => {
     const defs = buildGroupedGridColumnDefs({ ...spec, groupBy: ["group", "region"] });
     const region = defs.find((column) => column.colId === "region");
