@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 
+import { compareDecimal } from "../../../engines/decimal";
 import { Button } from "../components/Button";
 import { Badge } from "../components/Display";
 import {
@@ -13,9 +14,11 @@ import {
 import {
   deriveFilterFields,
   deriveFilterValueOptions,
+  parseFilterDecimal,
   validateFilterFields,
   validateFiltersForFields,
   type FilterField,
+  type NumericFilterFormatter,
 } from "./filters/filter-contract";
 import { TableControls, type TableControlsProps } from "./TableControls";
 
@@ -27,6 +30,7 @@ export type OperationalDataTableRow = {
 export type DataTableFilter =
   | { columnId: string; operator: "contains" | "equals"; value: string }
   | { columnId: string; operator: "equals" | "greater_than" | "less_than"; value: number }
+  | { columnId: string; operator: "greater_than" | "less_than"; value: string }
   | { columnId: string; operator: "equals"; value: boolean }
   | {
       columnId: string;
@@ -39,7 +43,8 @@ export type OperationalDataTableColumn = Pick<
   "id" | "label" | "align" | "width"
 > & {
   description?: string;
-  filterType?: "text" | "number" | "boolean";
+  filterType?: FilterField["type"];
+  formatFilterValue?: NumericFilterFormatter;
   sortable?: boolean;
   renderCell?: (
     value: SerializableCellValue | undefined,
@@ -57,8 +62,6 @@ export type OperationalDataTableProps = {
   ariaLabel: string;
   columns: readonly OperationalDataTableColumn[];
   rows: readonly OperationalDataTableRow[];
-  selectedRowIds: readonly string[];
-  onSelectedRowIdsChange: (rowIds: string[]) => void;
   sort: DataTableSort | null;
   onSortChange: (sort: DataTableSort | null) => void;
   filters: readonly DataTableFilter[];
@@ -70,10 +73,14 @@ export type OperationalDataTableProps = {
   filterFields?: readonly FilterField[];
   filteringMode?: "local" | "manual";
   search?: TableControlsProps["search"];
+  searchableColumnIds?: readonly string[];
   viewSlot?: ReactNode;
   toolbarActionSlot?: ReactNode;
   requiredColumnIds?: readonly string[];
-};
+} & (
+  | { selectedRowIds: readonly string[]; onSelectedRowIdsChange: (rowIds: string[]) => void }
+  | { selectedRowIds?: never; onSelectedRowIdsChange?: never }
+);
 
 export function OperationalDataTable(props: OperationalDataTableProps) {
   assertOperationalTableIdentity(props.columns, props.rows, props.actions ?? []);
@@ -84,6 +91,12 @@ export function OperationalDataTable(props: OperationalDataTableProps) {
   });
   const filterFields = validateFilterFields(
     props.filterFields ?? deriveFilterFields(props.columns),
+  );
+  const filterFieldById = new Map(filterFields.map((field) => [field.id, field]));
+  const valueFormatters = new Map(
+    props.columns.flatMap((column) =>
+      column.formatFilterValue ? [[column.id, column.formatFilterValue] as const] : [],
+    ),
   );
   let validationError: string | null = null;
   try {
@@ -121,22 +134,48 @@ export function OperationalDataTable(props: OperationalDataTableProps) {
     filteringMode === "local"
       ? { ...deriveFilterValueOptions(filterFields, props.rows), ...declaredValueOptions }
       : declaredValueOptions;
+  const searchableColumnIds = props.searchableColumnIds ?? [];
+  const query =
+    filteringMode === "local" && searchableColumnIds.length
+      ? props.search?.value.trim().toLowerCase()
+      : undefined;
+  const sortedFieldType = props.sort
+    ? (filterFieldById.get(props.sort.columnId)?.type ??
+      columnById.get(props.sort.columnId)?.filterType)
+    : undefined;
   const displayedRows = validationError
     ? []
     : filteringMode === "manual"
       ? [...props.rows]
       : sortOperationalRows(
-          props.rows.filter((row) =>
-            props.filters.every((filter) => rowMatchesFilter(row, filter)),
+          props.rows.filter(
+            (row) =>
+              (!query ||
+                searchableColumnIds.some(
+                  (id) => columnById.has(id) && rowMatchesSearch(row, id, query),
+                )) &&
+              props.filters.every((filter) =>
+                rowMatchesFilter(row, filter, filterFieldById.get(filter.columnId)?.type),
+              ),
           ),
           props.sort,
+          sortedFieldType === "decimal",
         );
-  const selected = new Set(props.selectedRowIds);
-  const displayedIds = displayedRows.map((row) => row.id);
+  const { selectedRowIds, onSelectedRowIdsChange } = props;
+  const selected = new Set(selectedRowIds);
+  const displayedIds = onSelectedRowIdsChange ? displayedRows.map((row) => row.id) : [];
   const selectedDisplayedCount = displayedIds.filter((id) => selected.has(id)).length;
   const allDisplayedSelected =
-    displayedIds.length > 0 && displayedIds.every((id) => selected.has(id));
+    displayedIds.length > 0 && selectedDisplayedCount === displayedIds.length;
   const someDisplayedSelected = selectedDisplayedCount > 0 && !allDisplayedSelected;
+  const changeSelection = (ids: readonly string[], checked: boolean) => {
+    const next = new Set(selected);
+    for (const id of ids) {
+      if (checked) next.add(id);
+      else next.delete(id);
+    }
+    onSelectedRowIdsChange?.([...next]);
+  };
 
   return (
     <div className="flex w-full min-w-0 max-w-full flex-col gap-[var(--space-3)]">
@@ -146,6 +185,7 @@ export function OperationalDataTable(props: OperationalDataTableProps) {
         filters={props.filters}
         onFiltersChange={props.onFiltersChange}
         valueOptions={valueOptions}
+        valueFormatters={valueFormatters}
         columns={props.columns}
         visibleColumnIds={props.visibleColumnIds}
         onVisibleColumnIdsChange={props.onVisibleColumnIdsChange}
@@ -189,27 +229,22 @@ export function OperationalDataTable(props: OperationalDataTableProps) {
         >
           <thead className="bg-[var(--color-bg-subtle)] text-[length:var(--text-caption)] font-[var(--font-weight-semibold)] text-[var(--color-text-muted)]">
             <tr>
-              <th className="border-b border-[var(--color-border-subtle)] px-[var(--space-3)] py-[var(--space-2)]">
-                <input
-                  type="checkbox"
-                  className="checkbox"
-                  aria-label="Select all displayed rows"
-                  aria-checked={someDisplayedSelected ? "mixed" : allDisplayedSelected}
-                  checked={allDisplayedSelected}
-                  disabled={displayedIds.length === 0}
-                  ref={(node) => {
-                    if (node) node.indeterminate = someDisplayedSelected;
-                  }}
-                  onChange={(event) => {
-                    const next = new Set(props.selectedRowIds);
-                    for (const id of displayedIds) {
-                      if (event.target.checked) next.add(id);
-                      else next.delete(id);
-                    }
-                    props.onSelectedRowIdsChange([...next]);
-                  }}
-                />
-              </th>
+              {onSelectedRowIdsChange ? (
+                <th className="border-b border-[var(--color-border-subtle)] px-[var(--space-3)] py-[var(--space-2)]">
+                  <input
+                    type="checkbox"
+                    className="checkbox"
+                    aria-label="Select all displayed rows"
+                    aria-checked={someDisplayedSelected ? "mixed" : allDisplayedSelected}
+                    checked={allDisplayedSelected}
+                    disabled={displayedIds.length === 0}
+                    ref={(node) => {
+                      if (node) node.indeterminate = someDisplayedSelected;
+                    }}
+                    onChange={(event) => changeSelection(displayedIds, event.target.checked)}
+                  />
+                </th>
+              ) : null}
               {visibleColumns.map((column) => (
                 <th
                   key={column.id}
@@ -259,20 +294,17 @@ export function OperationalDataTable(props: OperationalDataTableProps) {
                 key={row.id}
                 className="border-b border-[var(--color-border-subtle)] last:border-0"
               >
-                <td className="px-[var(--space-3)] py-[var(--space-2)]">
-                  <input
-                    type="checkbox"
-                    className="checkbox"
-                    aria-label={`Select row ${row.id}`}
-                    checked={selected.has(row.id)}
-                    onChange={(event) => {
-                      const next = new Set(props.selectedRowIds);
-                      if (event.target.checked) next.add(row.id);
-                      else next.delete(row.id);
-                      props.onSelectedRowIdsChange([...next]);
-                    }}
-                  />
-                </td>
+                {onSelectedRowIdsChange ? (
+                  <td className="px-[var(--space-3)] py-[var(--space-2)]">
+                    <input
+                      type="checkbox"
+                      className="checkbox"
+                      aria-label={`Select row ${row.id}`}
+                      checked={selected.has(row.id)}
+                      onChange={(event) => changeSelection([row.id], event.target.checked)}
+                    />
+                  </td>
+                ) : null}
                 {visibleColumns.map((column) => (
                   <td
                     key={column.id}
@@ -312,7 +344,9 @@ export function OperationalDataTable(props: OperationalDataTableProps) {
                 ? "Rows are hidden until the invalid filter is removed."
                 : props.rows.length === 0
                   ? (props.emptyLabel ?? "No rows.")
-                  : "No rows match the active filters."}
+                  : query
+                    ? "No rows match the search."
+                    : "No rows match the active filters."}
             </p>
             {props.filters.length > 0 ? (
               <Button size="sm" onClick={() => props.onFiltersChange([])}>
@@ -326,10 +360,29 @@ export function OperationalDataTable(props: OperationalDataTableProps) {
   );
 }
 
-function rowMatchesFilter(row: OperationalDataTableRow, filter: DataTableFilter) {
+function rowMatchesSearch(row: OperationalDataTableRow, columnId: string, query: string) {
+  if (!Object.hasOwn(row.values, columnId)) return false;
+  const value = row.values[columnId];
+  return value != null && String(value).toLowerCase().includes(query);
+}
+
+function rowMatchesFilter(
+  row: OperationalDataTableRow,
+  filter: DataTableFilter,
+  type: FilterField["type"] | undefined,
+) {
   const value = row.values[filter.columnId];
   if (filter.operator === "in") {
     return value !== null && value !== undefined && filter.value.includes(value);
+  }
+  if (type === "decimal") {
+    const left = parseFilterDecimal(value);
+    const right = parseFilterDecimal(filter.value);
+    if (!left || !right) return false;
+    const order = compareDecimal(left, right);
+    if (filter.operator === "greater_than") return order > 0;
+    if (filter.operator === "less_than") return order < 0;
+    return order === 0;
   }
   if (typeof filter.value === "string") {
     if (typeof value !== "string") return false;
@@ -346,10 +399,24 @@ function rowMatchesFilter(row: OperationalDataTableRow, filter: DataTableFilter)
   return typeof value === "boolean" && value === filter.value;
 }
 
-function sortOperationalRows(rows: readonly OperationalDataTableRow[], sort: DataTableSort | null) {
-  if (!sort) return [...rows];
+function sortOperationalRows(
+  rows: OperationalDataTableRow[],
+  sort: DataTableSort | null,
+  decimal: boolean,
+) {
+  if (!sort) return rows;
   const direction = sort.direction === "ascending" ? 1 : -1;
-  return [...rows].sort((left, right) => {
+  if (decimal) {
+    return rows
+      .map((row) => ({ row, value: parseFilterDecimal(row.values[sort.columnId]) }))
+      .sort((left, right) => {
+        if (!left.value) return right.value ? direction : 0;
+        if (!right.value) return -direction;
+        return compareDecimal(left.value, right.value) * direction;
+      })
+      .map(({ row }) => row);
+  }
+  return rows.sort((left, right) => {
     const leftValue = left.values[sort.columnId];
     const rightValue = right.values[sort.columnId];
     if (leftValue === rightValue) return 0;

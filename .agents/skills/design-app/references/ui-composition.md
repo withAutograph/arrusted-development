@@ -94,13 +94,21 @@ Each sample request has a stable string `id`, `name`, `owner`, `status`, and
 use `DataTable` with `columns`, `rows` and a stable `getRowId`. Connect
 `selectedRowId` and `onRowSelect` to the same selection state when opening detail.
 
+For searchable reports, use `OperationalDataTable` and list the authorized
+`searchableColumnIds` for local search. Omit selection when there are no bulk
+actions. Use `filterType: "decimal"` in the column definition for exact decimal
+strings, with `formatFilterValue` for display. Keep identifiers as text.
+
 ## Collect input
 
 Use `SchemaFormComposition` for a structured form. Pass a
 `spec={{ type: "schema_form", config: { fields, submitLabel: "Add request" } }}`
 and feed values and validation messages back through `fields` after
 `onFieldChange`. Wire `onSubmit` to a visible result and supply `onReset` if
-you offer a reset. For one or two inputs, use `FieldFrame`, `TextField` and
+you offer a reset. For a sheet footer, set `formId="details"`, omit the built-in
+button labels and use `<Button type="submit" form="details">Save</Button>`.
+Fields use their IDs as names by default. Pass `required` and numeric `min`,
+`max`, `step` to let the browser validate before submit. For one or two inputs, use `FieldFrame`, `TextField` and
 `Button` in a semantic form.
 
 Use `onValueChange` to update state from `TextField`, `TextArea`, `Select`,

@@ -545,11 +545,14 @@ function TableHarness(props: {
   onAction?: (id: string) => void;
   initialFilters?: DataTableFilter[];
   filteringMode?: "local" | "manual";
+  selectionDisabled?: boolean;
+  searchableColumnIds?: readonly string[];
 }) {
   const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
   const [sort, setSort] = useState<DataTableSort | null>(null);
   const [filters, setFilters] = useState<DataTableFilter[]>(props.initialFilters ?? []);
   const [visibleColumnIds, setVisibleColumnIds] = useState(["name", "count", "active"]);
+  const [query, setQuery] = useState("");
   return (
     <OperationalDataTable
       ariaLabel="Operational records"
@@ -564,8 +567,9 @@ function TableHarness(props: {
         },
       ]}
       rows={operationalRows}
-      selectedRowIds={selectedRowIds}
-      onSelectedRowIdsChange={setSelectedRowIds}
+      {...(props.selectionDisabled
+        ? {}
+        : { selectedRowIds, onSelectedRowIdsChange: setSelectedRowIds })}
       sort={sort}
       onSortChange={setSort}
       filters={filters}
@@ -573,6 +577,8 @@ function TableHarness(props: {
       visibleColumnIds={visibleColumnIds}
       onVisibleColumnIdsChange={setVisibleColumnIds}
       filteringMode={props.filteringMode}
+      search={{ value: query, onChange: setQuery }}
+      searchableColumnIds={props.searchableColumnIds}
       actions={[{ id: "open", label: "Open", onSelect: (row) => props.onAction?.(row.id) }]}
     />
   );
@@ -653,6 +659,68 @@ describe("OperationalDataTable", () => {
     expect(onAction).toHaveBeenCalledWith("row-a");
   });
 
+  it("omits the selection column while keeping table controls and row actions", async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    render(<TableHarness selectionDisabled onAction={onAction} />);
+    const table = screen.getByRole("table");
+    expect(within(table).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(within(table).getAllByRole("columnheader")).toHaveLength(4);
+    expect(within(table).getAllByRole("cell")).toHaveLength(8);
+
+    await user.click(screen.getByLabelText("Sort by Count"));
+    await user.click(screen.getByLabelText("Sort by Count"));
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("Beta");
+    await applyTextFilter(user, "alp");
+    expect(screen.queryByText("Beta")).not.toBeInTheDocument();
+    await user.click(screen.getByText("Columns"));
+    await user.click(screen.getByLabelText("Count"));
+    expect(screen.queryByRole("columnheader", { name: /Count/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open row row-a" }));
+    expect(onAction).toHaveBeenCalledWith("row-a");
+  });
+
+  it("searches only named columns, combines conditions, and selects only displayed rows", async () => {
+    const user = userEvent.setup();
+    render(<TableHarness searchableColumnIds={["name", "active"]} />);
+    const search = screen.getByRole("searchbox", { name: "Search table" });
+    await user.click(screen.getByLabelText("Select row row-b"));
+    await user.type(search, "  ALp  ");
+    expect(screen.getByText("Alpha")).toBeInTheDocument();
+    expect(screen.queryByText("Beta")).not.toBeInTheDocument();
+    const selectAll = screen.getByLabelText("Select all displayed rows");
+    await user.click(selectAll);
+    expect(screen.getByLabelText("Select row row-a")).toBeChecked();
+    await user.click(selectAll);
+    expect(screen.getByLabelText("Select row row-a")).not.toBeChecked();
+    await user.clear(search);
+    expect(screen.getByLabelText("Select row row-b")).toBeChecked();
+    await user.type(search, "false");
+    expect(screen.getByText("Beta")).toBeInTheDocument();
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    await user.clear(search);
+    await user.type(search, "a");
+    await user.click(screen.getByLabelText("Sort by Count"));
+    await user.click(screen.getByLabelText("Sort by Count"));
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("Beta");
+    await user.clear(search);
+
+    await applyTextFilter(user, "alp");
+    await user.type(search, "2.5");
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    await user.clear(search);
+    expect(screen.getByText("Alpha")).toBeInTheDocument();
+    expect(screen.queryByText("Beta")).not.toBeInTheDocument();
+  });
+
+  it("leaves search to the host unless local searchable columns are provided", async () => {
+    const user = userEvent.setup();
+    render(<TableHarness />);
+    await user.type(screen.getByRole("searchbox", { name: "Search table" }), "missing");
+    expect(screen.getByText("Alpha")).toBeInTheDocument();
+    expect(screen.getByText("Beta")).toBeInTheDocument();
+  });
+
   it("applies a staged boolean filter", async () => {
     const user = userEvent.setup();
     render(<TableHarness />);
@@ -665,14 +733,16 @@ describe("OperationalDataTable", () => {
     expect(screen.queryByText("Beta")).not.toBeInTheDocument();
   });
 
-  it("bypasses local filtering and sorting in manual mode", async () => {
+  it("bypasses local filtering, sorting, and search in manual mode", async () => {
     const user = userEvent.setup();
     render(
       <TableHarness
         filteringMode="manual"
+        searchableColumnIds={["name"]}
         initialFilters={[{ columnId: "name", operator: "equals", value: "missing" }]}
       />,
     );
+    await user.type(screen.getByRole("searchbox", { name: "Search table" }), "missing");
     await user.click(screen.getByLabelText("Sort by Count"));
     expect(screen.getAllByRole("row")[1]).toHaveTextContent("Alpha");
     expect(screen.getByText("Beta")).toBeInTheDocument();
@@ -681,6 +751,93 @@ describe("OperationalDataTable", () => {
         "The host supplies filtered and sorted rows when manual filtering is active.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("sorts and filters decimal strings exactly while formatting only their labels", async () => {
+    const user = userEvent.setup();
+    const onFiltersChange = vi.fn();
+    const amount = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: 3,
+    });
+    const rows = [
+      { id: "high", values: { code: "001", amount: "9007199254740992.002" } },
+      { id: "low", values: { code: "1", amount: "900000" } },
+      { id: "mid", values: { code: "010", amount: "10000000" } },
+      { id: "neighbor", values: { code: "002", amount: "9007199254740992.001" } },
+    ];
+    function DecimalTable(props: { initialFilters?: DataTableFilter[] }) {
+      const [filters, setFilters] = useState(props.initialFilters ?? []);
+      const [sort, setSort] = useState<DataTableSort | null>(null);
+      return (
+        <OperationalDataTable
+          ariaLabel="Inventory"
+          columns={[
+            { id: "code", label: "Code", filterType: "text", sortable: true },
+            {
+              id: "amount",
+              label: "Amount",
+              filterType: "decimal",
+              sortable: true,
+              formatFilterValue: amount.format,
+            },
+          ]}
+          rows={rows}
+          visibleColumnIds={["code", "amount"]}
+          onVisibleColumnIdsChange={() => {}}
+          sort={sort}
+          onSortChange={setSort}
+          filters={filters}
+          onFiltersChange={(next) => {
+            onFiltersChange(next);
+            setFilters(next);
+          }}
+        />
+      );
+    }
+    const { rerender } = render(<DecimalTable />);
+    await user.click(screen.getByLabelText("Sort by Amount"));
+    expect(
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => within(row).getAllByRole("cell")[1]?.textContent),
+    ).toEqual(["900000", "10000000", "9007199254740992.001", "9007199254740992.002"]);
+
+    await user.click(screen.getByRole("button", { name: "Add filter" }));
+    await user.click(screen.getByRole("button", { name: "Amount" }));
+    await user.click(screen.getByRole("checkbox", { name: "$900,000.00" }));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onFiltersChange).toHaveBeenLastCalledWith([
+      { columnId: "amount", operator: "in", value: ["900000"] },
+    ]);
+    expect(screen.getByRole("button", { name: "Amount is $900,000.00" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Amount is $900,000.00" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Filter mode" }), "Condition");
+    await user.selectOptions(screen.getByLabelText("Amount operator"), "greater_than");
+    const threshold = screen.getByLabelText("Amount value");
+    await user.clear(threshold);
+    await user.type(threshold, "9007199254740992.001");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onFiltersChange).toHaveBeenLastCalledWith([
+      { columnId: "amount", operator: "greater_than", value: "9007199254740992.001" },
+    ]);
+    expect(screen.getByRole("cell", { name: "9007199254740992.002" })).toBeInTheDocument();
+    expect(screen.queryByRole("cell", { name: "9007199254740992.001" })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Amount is greater than $9,007,199,254,740,992.001" }),
+    ).toBeInTheDocument();
+
+    rerender(
+      <DecimalTable
+        key="text"
+        initialFilters={[{ columnId: "code", operator: "equals", value: "001" }]}
+      />,
+    );
+    expect(screen.getByRole("cell", { name: "001" })).toBeInTheDocument();
+    expect(screen.queryByRole("cell", { name: "1", exact: true })).not.toBeInTheDocument();
   });
 
   it("matches membership values with OR and separate conditions with AND", () => {

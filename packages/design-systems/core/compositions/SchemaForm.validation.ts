@@ -12,6 +12,21 @@ export function validateSchemaFormSpec(value: unknown): SchemaFormSpec {
     const field = requireObject(item, `schema_form.fields[${index}]`);
     const control = requireSchemaFormControl(field.control, `schema_form.fields[${index}].control`);
     const options = validateSchemaFormOptions(field.options, control, index);
+    const bound = (key: "min" | "max" | "step") => {
+      const value = field[key];
+      if (value === undefined) return undefined;
+      if (
+        control !== "number" ||
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        (key === "step" && value <= 0)
+      ) {
+        throw new Error(
+          `schema_form.fields[${index}].${key} must be a valid numeric control constraint`,
+        );
+      }
+      return value;
+    };
     return {
       id: requireString(field.id, `schema_form.fields[${index}].id`),
       label: requireString(field.label, `schema_form.fields[${index}].label`),
@@ -28,7 +43,11 @@ export function validateSchemaFormSpec(value: unknown): SchemaFormSpec {
         options,
         `schema_form.fields[${index}].previousValue`,
       ),
+      name: optionalString(field.name, `schema_form.fields[${index}].name`),
       required: field.required === true,
+      min: bound("min"),
+      max: bound("max"),
+      step: control === "number" && field.step === "any" ? ("any" as const) : bound("step"),
       placeholder: optionalString(field.placeholder, `schema_form.fields[${index}].placeholder`),
       helper: optionalString(field.helper, `schema_form.fields[${index}].helper`),
       error: optionalString(field.error, `schema_form.fields[${index}].error`),
