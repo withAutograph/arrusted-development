@@ -4,7 +4,7 @@ Unified runtime, schema compiler CLI, authentication helpers, and UI components 
 
 ## Install
 
-This guide describes the 0.4.2 package. See [Upgrading from 0.4.1](#upgrading-from-041-to-042) for existing apps.
+This guide describes the 0.4.3 package. See [Upgrading from 0.4.2](#upgrading-from-042-to-043) for existing apps.
 
 You need
 
@@ -17,7 +17,7 @@ You need
 Start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
 
 ```bash
-bunx arrusted@0.4.2 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
+bunx arrusted@0.4.3 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
 ```
 
 It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`. Then follow [the first sign-in steps](#sign-in-as-the-first-approver).
@@ -539,8 +539,24 @@ backgrounds, target the cells in your own CSS (for example,
 `.subtotal > :is(th, td) { background: #fef3c7 }`).
 Use `headerSrOnly` to visually hide a
 column label, and `isGroupRow` to exclude your subtotal rows from the footer.
-Sorting still applies to the whole list. For fixed group order, sort in the
-app and add subtotals afterward.
+For one level of collapsible headings, supply detail rows only and set
+`groupBy="site"` and `groupAggregates={{ quantity: { aggregate: "sum" } }}`.
+Groups keep their initial order. Sorting works within each group, and
+collapsing preserves selection and totals. For nested groups and pivots,
+use AG Grid Enterprise through `GroupedGrid` from `arrusted/ui/grid-advanced`.
+
+For local search in `OperationalDataTable`, pass controlled `search` and
+`searchableColumnIds`. Only list fields the viewer can read. Omit selection
+props to remove the checkboxes. Set `filterType: "decimal"` on a column of
+plain decimal strings for exact sorting and numeric conditions. A formatter
+such as `formatFilterValue: amount.format` affects labels only. Value lists
+match the original strings, so choose enough precision to tell them apart.
+
+For a shared reporting date, pass an `AsOfDatePill` with `stepping` and
+`defaultGranularity="quarter"` as the `AppWorkspace` context. Keep the date
+and any shared granularity in the host. Pass `contextSummary` for the
+small-screen button. Steps stop at today unless you opt into future dates.
+Set `maxDate` to limit calendar picks too.
 
 Pair `Tabs` and `TabPanel` with the same `idPrefix` and pass the selected tab
 ID to `activeTabId`. Use `ExplainedValue` for an inline value with supporting
@@ -978,6 +994,17 @@ The helper uses the local calendar if called without a zone. Unconfigured
 starter browsers use their own day and server tools use UTC. An invalid
 zone throws instead of silently shifting a date. Explicit dates, saved
 sessions and audit timestamps are unchanged.
+
+## Upgrading from 0.4.2 to 0.4.3
+
+1. Rehearse on a database copy. Install `arrusted@0.4.3`, run `bunx arrusted compile`
+   and `bunx arrusted migrate`. Run `bunx arrusted skills refresh` to refresh
+   bundled guides in an existing scaffold.
+2. Check forms that already mark fields as required. `SchemaFormComposition`
+   now uses native validation before `onSubmit`. A required checkbox must be
+   checked. Use a choice field if either yes or no is a valid answer.
+   For a sheet footer, give the form a `formId` and target it with the
+   submit button's `form` attribute.
 
 ## Upgrading from 0.4.1 to 0.4.2
 
