@@ -19,8 +19,11 @@ import {
   displayWire,
   encodeCell,
   fieldHeader,
+  formatRecordLabel,
+  identifyingFieldsOf,
+  visibleRecordLabel,
+  readLabelRows,
   modelLabel,
-  titleFieldOf,
   resolveExpression,
   WorkSessionToolInputError,
   mainModelOrder,
@@ -1038,24 +1041,23 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
       const names = new Map<string, string>();
       // Presence stores canonical record IDs. Read each model in turn on the session transaction.
       for (const [model, ids] of idsByModel) {
-        const title = titleFieldOf(model);
-        const rows = await modelOps(model).list({
-          asOf: session.as_of,
-          work: { sessionId: session.id },
-          includePendingDrafts,
-          where: [{ field: "id", op: "in", value: ids }],
-          select: ["id", ...(title === undefined ? [] : [title.name])],
-          limit: ids.length,
-        });
+        const rows = await readLabelRows(
+          model,
+          {
+            asOf: session.as_of,
+            work: { sessionId: session.id },
+            includePendingDrafts,
+            where: [{ field: "id", op: "in", value: ids }],
+            limit: ids.length,
+          },
+          (input) => modelOps(model).list(input),
+          (error) => toolError(error).error.code === "authorization_denied",
+        );
         for (const row of rows) {
-          const name = title === undefined ? undefined : row[title.name];
+          const recordId = row.id;
           names.set(
-            `${model.id}:${row.id}`,
-            typeof name === "string" && name.trim() !== ""
-              ? name
-              : typeof name === "number"
-                ? String(name)
-                : `Untitled ${modelLabel(model)}`,
+            `${model.id}:${recordId}`,
+            formatRecordLabel(model, row, { fallback: `Untitled ${modelLabel(model)}` }),
           );
         }
       }
@@ -2043,17 +2045,21 @@ function createViews(labels: LabelIndex) {
           : ruleView(String((value.rule as { id?: unknown }).id ?? ""), value.rule),
       overlaps: value.overlaps,
     }),
-    record: (model: DataModel, row: Record<string, unknown>) => ({
-      record_id: row.id,
-      values: Object.fromEntries(
-        model.fields
-          .filter((item: DataField) => !item.aliasOf && Object.hasOwn(row, item.name))
-          .map((item: DataField) => [
-            fieldHeader(item),
-            displayDecoded(labels, item, row[item.name]),
-          ]),
-      ),
-    }),
+    record: (model: DataModel, row: Record<string, unknown>) => {
+      const label = identifyingFieldsOf(model).length ? visibleRecordLabel(model, row) : null;
+      return {
+        record_id: row.id,
+        ...(label === null ? {} : { label }),
+        values: Object.fromEntries(
+          model.fields
+            .filter((item: DataField) => !item.aliasOf && Object.hasOwn(row, item.name))
+            .map((item: DataField) => [
+              fieldHeader(item),
+              displayDecoded(labels, item, row[item.name]),
+            ]),
+        ),
+      };
+    },
     history: (model: DataModel, value: FieldHistoryEntry) => {
       const owner = labels.fieldById(model, value.field_id);
       const enumValue = value.withheld ? undefined : value.enum_value;

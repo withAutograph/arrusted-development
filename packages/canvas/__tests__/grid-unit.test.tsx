@@ -1356,6 +1356,95 @@ describe("grid unit", () => {
       field_id: "f_budget",
     });
   });
+
+  it("refreshes a searched link beyond the first page without discarding the query", async () => {
+    const rows = gridRows(1);
+    rows.m_person!.push({
+      id: personId(120),
+      values: { f_person_name: textValue("Zora"), f_role: textValue("Advisor") },
+    });
+    const memory = createMemoryCanvasClient({
+      definition: {
+        ...gridDefinition,
+        models: gridDefinition.models.map((m) =>
+          m.id === "m_person" ? { ...m, identifying_fields: ["f_role"] } : m,
+        ),
+      },
+      rows,
+      session: { id: sessionId, title: "Project", as_of: "2026-10-01" },
+    });
+    const list = memory.client.data.list.bind(memory.client.data);
+    let restricted = false;
+    vi.spyOn(memory.client.data, "list").mockImplementation(async (id, query) => {
+      const result = await list(id, query);
+      return restricted && id === "m_person" && query.select?.includes("role")
+        ? result.filter((row) => row.id !== personId(120))
+        : result;
+    });
+    mount(memory, { pageSize: 1 });
+    await waitFor(() => expect(cell(1, "f_owner")?.textContent).toContain("Maya"));
+    const user = userEvent.setup();
+    // jsdom has no layout or offsetParent for the grid popup.
+    cell(1, "f_owner")!.closest<HTMLElement>(".ag-root-wrapper")!.style.position = "relative";
+    await user.dblClick(cell(1, "f_owner")!);
+    const input = await screen.findByPlaceholderText(/Search owner/i);
+    await user.type(input, "Zora");
+    await screen.findByText("Zora · Advisor");
+    restricted = true;
+    await act(() => stageAs(memory.client.session, [change(1, "f_client", textValue("Acme"))]));
+    await screen.findByText("Zora");
+    expect(input).toHaveValue("Zora");
+    expect(screen.queryByText("Zora · Advisor")).toBeNull();
+  });
+
+  it("distinguishes duplicate relation targets in grid cells and pickers while degrading cleanly on denied identifying fields", async () => {
+    const identifiedDefinition = {
+      ...gridDefinition,
+      models: gridDefinition.models.map((model) =>
+        model.id === "m_person"
+          ? { ...model, display_field_id: "f_person_name", identifying_fields: ["f_role"] }
+          : model,
+      ),
+    };
+    const rows = gridRows(2);
+    rows.m_person = [
+      {
+        id: personId(1),
+        values: { f_person_name: textValue("Alex Chen"), f_role: textValue("Engineering lead") },
+      },
+      {
+        id: personId(2),
+        values: { f_person_name: textValue("Alex Chen"), f_role: textValue("Product manager") },
+      },
+    ];
+    const memory = createMemoryCanvasClient({
+      definition: identifiedDefinition,
+      rows,
+      session: { id: sessionId, title: "Q4 planning", as_of: "2026-10-01" },
+    });
+    mount(memory);
+    await waitFor(() =>
+      expect(cell(1, "f_owner")).toHaveTextContent("Alex Chen · Engineering lead"),
+    );
+    await waitFor(() =>
+      expect(cell(2, "f_owner")).toHaveTextContent("Alex Chen · Product manager"),
+    );
+    // Refresh the mounted grid as access narrows, first by field and then by model.
+    const list = memory.client.data.list.bind(memory.client.data);
+    let denyTarget = false;
+    vi.spyOn(memory.client.data, "list").mockImplementation(async (modelId, query) => {
+      if (modelId === "m_person" && (denyTarget || query.select?.includes("role")))
+        throw Object.assign(new Error("restricted"), {
+          envelope: { code: "authorization_denied" },
+        });
+      return list(modelId, query);
+    });
+    await act(() => stageAs(memory.client.session, [change(1, "f_client", textValue("Acme"))]));
+    await waitFor(() => expect(cell(1, "f_owner")?.textContent).toMatch(/^Alex Chen$/u));
+    denyTarget = true;
+    await act(() => stageAs(memory.client.session, [change(1, "f_client", textValue("Other"))]));
+    await waitFor(() => expect(cell(1, "f_owner")).not.toHaveTextContent("Alex Chen"));
+  });
 });
 
 describe("titleField", () => {

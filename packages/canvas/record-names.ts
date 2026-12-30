@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 
-import type { DataDefinition } from "@autograph/generated-app-runtime/data";
-import { createLabelIndex, type LabelIndex } from "@autograph/work-session-tools/labels";
+import type { DataDefinition, DataModel } from "@autograph/generated-app-runtime/data";
+import {
+  readLabelRows,
+  createLabelIndex,
+  type LabelIndex,
+} from "@autograph/work-session-tools/labels";
 
-import type { CanvasClient, CanvasListInput } from "./client";
+import {
+  kernelErrorCode,
+  type CanvasClient,
+  type CanvasListInput,
+  type CanvasRecord,
+} from "./client";
 import { threadAnchor } from "./comment-mode";
 import {
   isCanonicalRecordId,
@@ -12,7 +21,6 @@ import {
   relationKey,
   relationKeyFilter,
   relationKeyId,
-  titleSelection,
   type RelationKey,
 } from "./record-values";
 import type { CanvasThread } from "./threads";
@@ -26,11 +34,24 @@ export type RecordRef = readonly [modelId: string, key: RelationKey];
 export const recordNameKey = (modelId: string, key: RelationKey) =>
   `${modelId}:${relationKeyId(key)}`;
 
+export async function listLabelRecords(
+  client: CanvasClient,
+  model: DataModel,
+  query: Omit<CanvasListInput, "select">,
+): Promise<CanvasRecord[]> {
+  return readLabelRows(
+    model,
+    query,
+    (input) => client.data.list(model.id, input),
+    (error) => kernelErrorCode(error) === "authorization_denied",
+  );
+}
+
 /**
- * Reads names of records by their title column in bounded ID batches, grouped
- * by model. Canonical IDs use `id in [...]` pages of at most
- * `RECORD_ID_FILTER_LIMIT`; noncanonical keys are read individually so a
- * malformed key never hides its readable neighbors. Missing or unreadable
+ * Reads names of records by their title and permitted identifying columns in
+ * bounded ID batches, grouped by model. Canonical IDs use `id in [...]` pages
+ * of at most `RECORD_ID_FILTER_LIMIT`; noncanonical keys are read individually
+ * so a malformed key never hides its readable neighbors. Missing or unreadable
  * targets are omitted.
  */
 export async function readRecordNames(
@@ -53,12 +74,10 @@ export async function readRecordNames(
   const reads = Array.from(byModel, async ([modelId, keys]) => {
     const model = labels.modelById(modelId);
     if (model === undefined) return [];
-    const select = titleSelection(model);
     const read = async (filter: NonNullable<CanvasListInput["where"]>[number], limit: number) => {
       try {
-        const records = await client.data.list(modelId, {
+        const records = await listLabelRecords(client, model, {
           asOf: scope.asOf,
-          select,
           ...(scope.work === undefined ? {} : { work: scope.work }),
           // Published labels must also exclude pending renames when Show drafts is on.
           ...(scope.work === undefined && client.readsPendingDrafts

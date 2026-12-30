@@ -32,7 +32,8 @@ import {
   type ChartPanel,
 } from "./chart-spec";
 import { formatMoney } from "./money";
-import { recordTitle, titleField } from "./record-values";
+import { listLabelRecords } from "./record-names";
+import { titleField, visibleRecordLabel, recordTitle } from "./record-values";
 import { useCanvasSelection, type SelectionStore } from "./selection";
 import type { UnitSession } from "./use-canvas-session";
 
@@ -154,54 +155,50 @@ export function ChartUnit({
       const target = typeof field?.target_model === "string" ? field.target_model : null;
       const named = new Map<string, string>();
       const targetModel = target === null ? undefined : labels.modelById(target);
-      const title = titleField(targetModel);
+      const canLabel = targetModel !== undefined && titleField(targetModel) !== undefined;
       const ids = [...new Set(keys.map(relatedRecordId).filter((id) => id !== null))];
+      const fallback = targetModel === undefined ? "Record" : modelLabel(targetModel);
+      const labelFor = (row: CanvasRecord) => {
+        if (targetModel === undefined) return null;
+        return visibleRecordLabel(targetModel, row);
+      };
       /** Whether the one read saw every record of the target. */
       let complete = false;
-      if (targetModel !== undefined && title !== undefined && ids.length > 1) {
+      if (targetModel !== undefined && canLabel && ids.length > 1) {
         // One read of the target's names (a lookup table, such as levels);
         // any id it leaves out is read by itself below.
-        const rows = await client.data.list(targetModel.id, {
+        const rows = await listLabelRecords(client, targetModel, {
           asOf,
           work,
-          select: ["id", title.name],
           limit: nameScan,
         });
         complete = rows.length < nameScan;
         const wanted = new Set(ids);
         for (const row of rows) {
           const id = row.id;
-          const name = row[title.name];
-          if (
-            typeof id === "string" &&
-            wanted.has(id) &&
-            typeof name === "string" &&
-            name.trim() !== ""
-          )
-            named.set(id, name);
+          const label = typeof id === "string" && wanted.has(id) ? labelFor(row) : null;
+          if (label !== null) named.set(id, label);
         }
       }
       const unread = ids.filter((id) => !named.has(id));
-      if (targetModel !== undefined && title !== undefined && unread.length > 0 && !complete) {
+      if (targetModel !== undefined && canLabel && unread.length > 0 && !complete) {
         const ids = unread;
         let next = 0;
         const worker = async () => {
           while (next < ids.length) {
             const id = ids[next++]!;
-            const [record] = await client.data.list(targetModel.id, {
+            const [record] = await listLabelRecords(client, targetModel, {
               asOf,
               work,
               where: [{ field: "id", op: "eq", value: id }],
-              select: ["id", title.name],
               limit: 1,
             });
-            const name = record?.[title.name];
-            if (typeof name === "string" && name.trim() !== "") named.set(id, name);
+            const label = record === undefined ? null : labelFor(record);
+            if (label !== null) named.set(id, label);
           }
         };
         await Promise.all(Array.from({ length: Math.min(nameReads, ids.length) }, worker));
       }
-      const fallback = targetModel === undefined ? "Record" : modelLabel(targetModel);
       return { named, fallback };
     };
     /** One namer over the group's and the series' targets (record ids are unique). */

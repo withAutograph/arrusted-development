@@ -1577,3 +1577,129 @@ test("renamed fields resolve their header, current name and old alias to one sto
   for (const name of ["Heading", "heading", "oldName", original.id])
     expect(labels.field(renamed, name)).toBe(primary);
 });
+
+describe("identifying fields", () => {
+  const identifiedDefinition = {
+    ...definition,
+    models: [
+      {
+        ...definition.models[0],
+        display_field_id: "owner",
+        identifying_fields: ["stage", "score"],
+      },
+    ],
+  } as const;
+  const identifiedCore = createWorkSessionToolCore(identifiedDefinition);
+
+  test.each([false, true])(
+    "uses permitted labels at the session date (restricted %s)",
+    async (restricted) => {
+      const day = "2025-03-01";
+      const ids = [recordId, otherRecordId];
+      const h = fakeContext(({ operation, input }) => {
+        if (operation === "kernel_work_session")
+          return {
+            ...header,
+            as_of: day,
+            presence: {
+              selection: ids.map((record_id) => ({ model_id: "item", record_id })),
+              updated_at: "2026-10-31T00:00:00Z",
+            },
+          };
+        expect(input.as_of).toBe(day);
+        const selected = input.select as string[] | undefined;
+        if (restricted && selected?.includes("score"))
+          return Object.assign(new Error("restricted"), {
+            envelope: { code: "authorization_denied", message: "restricted" },
+          });
+        return ids.map((record_id, index) => ({
+          record_id,
+          effective_start: "2024-01-01",
+          effective_end: null,
+          custom_fields: [],
+          metadata: {},
+          many_relations: {},
+          values: {
+            ...(!selected || selected.includes("owner")
+              ? { owner: { type: "text", value: "Alex Chen" } }
+              : {}),
+            stage: { type: "enum", value: index ? "done" : "draft" },
+            ...(!restricted ? { score: { type: "number", value: index ? "17" : "42" } } : {}),
+          },
+        }));
+      });
+      const expected = restricted
+        ? ["Alex Chen · Draft", "Alex Chen · Done"]
+        : ["Alex Chen · Draft · 42", "Alex Chen · Done · 17"];
+      const described = await identifiedCore.call(
+        "describe_workspace",
+        { session_id: sessionId },
+        call(h.context, "describe"),
+      );
+      expect(described).toMatchObject({
+        ok: true,
+        data: {
+          selection: {
+            records: ids.map((record_id, i) => ({ model: "Item", record_id, record: expected[i] })),
+          },
+        },
+      });
+      const found = await identifiedCore.call(
+        "find_records",
+        {
+          session_id: sessionId,
+          model: "Item",
+          ...(restricted ? { columns: ["Owner", "Stage"] } : {}),
+        },
+        call(h.context, "find"),
+      );
+      expect(found).toMatchObject({
+        ok: true,
+        data: { records: ids.map((record_id, i) => ({ record_id, label: expected[i] })) },
+      });
+      const partial = await identifiedCore.call(
+        "find_records",
+        {
+          session_id: sessionId,
+          model: "Item",
+          columns: ["Stage"],
+        },
+        call(h.context, "partial"),
+      );
+      expect(partial.ok).toBe(true);
+      if (partial.ok) {
+        const { records } = partial.data as { records: unknown[] };
+        expect(records).toHaveLength(2);
+        for (const row of records) expect(row).not.toHaveProperty("label");
+      }
+    },
+  );
+
+  test("preserves existing describe_workspace and find_records shape when undeclared", async () => {
+    const h = fakeContext(({ operation }) =>
+      operation === "kernel_work_session"
+        ? header
+        : [{ record_id: recordId, values: { owner: { type: "text", value: "Ada" } } }],
+    );
+    const described = await core.call(
+      "describe_workspace",
+      { session_id: sessionId },
+      call(h.context, "describe-plain"),
+    );
+    expect(described.ok).toBe(true);
+    if (described.ok) {
+      const models = (described.data as { models: Record<string, unknown>[] }).models;
+      expect(models[0]).not.toHaveProperty("identifying_fields");
+    }
+    const found = await core.call(
+      "find_records",
+      { session_id: sessionId, model: "Item", columns: ["Owner", "Stage", "Score"] },
+      call(h.context, "find-plain"),
+    );
+    expect(found.ok).toBe(true);
+    if (found.ok) {
+      const records = (found.data as { records: Record<string, unknown>[] }).records;
+      expect(records[0]).not.toHaveProperty("label");
+    }
+  });
+});

@@ -245,3 +245,81 @@ test("complementary grants read the same preview IDs even when their first pages
   expect(rows[0]!.values).not.toHaveProperty("score");
   expect(rows[1]!.values).toMatchObject({ owner: "Elm", score: "7" });
 });
+
+test("identifying fields distinguish duplicate titles in Explore search, detail, and preview", async () => {
+  const identifiedModel = {
+    ...model,
+    display_field_id: "owner",
+    identifying_fields: ["stage", "score"],
+  };
+  const schema = { ...definition, models: [identifiedModel] };
+  const first = {
+    record_id: recordId,
+    values: {
+      owner: { type: "text", value: "Alex Chen" },
+      stage: { type: "enum", value: "draft" },
+      score: { type: "number", value: "42" },
+    },
+  };
+  const second = {
+    record_id: otherRecordId,
+    values: {
+      owner: { type: "text", value: "Alex Chen" },
+      stage: { type: "enum", value: "done" },
+      score: { type: "number", value: "17" },
+    },
+  };
+  const { context, calls } = fakeContext(() => [first, second]);
+  const results = await exploreReader(schema, context)(identifiedModel, asOf, { query: "Alex" });
+  expect(results.map((item) => recordName(identifiedModel, item))).toEqual([
+    "Alex Chen · Draft · 42",
+    "Alex Chen · Done · 17",
+  ]);
+  expect(calls[0]!.input.select).toEqual(["$id", "owner"]);
+});
+
+test("Explore omits denied identifying fields and keeps historical identifying labels on the selected date", async () => {
+  const identifiedModel = {
+    ...model,
+    display_field_id: "owner",
+    identifying_fields: ["score", "stage"],
+  };
+  const schema = { ...definition, models: [identifiedModel] };
+  const historicalDay = "2026-01-03";
+  const deniedScoreGrant = {
+    ...viewer,
+    read_fields: ["$id", "owner", "stage"],
+  };
+  const { context, calls } = fakeContext(({ input }) => {
+    const selected = input.select as string[];
+    if (selected.includes("score"))
+      return new KernelFailure({ code: "authorization_denied", message: "restricted" });
+    return [
+      {
+        record_id: recordId,
+        values: {
+          ...(selected.includes("owner") ? { owner: { type: "text", value: "Alex Chen" } } : {}),
+          ...(selected.includes("stage")
+            ? { stage: { type: "enum", value: input.as_of === historicalDay ? "draft" : "done" } }
+            : {}),
+        },
+      },
+    ];
+  });
+
+  // With grants: only permitted identifying fields are selected, at the historical date.
+  const grantedResults = await exploreReader(schema, context, [deniedScoreGrant])(
+    identifiedModel,
+    historicalDay,
+    { query: "Alex" },
+  );
+  expect(recordName(identifiedModel, grantedResults[0]!)).toBe("Alex Chen · Draft");
+
+  // Without grants: a denied identifying field falls back without hiding matches or leaking values.
+  const fallbackResults = await exploreReader(schema, context)(identifiedModel, historicalDay, {
+    query: "Alex",
+  });
+  expect(recordName(identifiedModel, fallbackResults[0]!)).toBe("Alex Chen · Draft");
+  expect(fallbackResults[0]!.values).not.toHaveProperty("score");
+  expect(calls.every((entry) => entry.input.as_of === historicalDay)).toBe(true);
+});

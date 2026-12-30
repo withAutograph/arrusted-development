@@ -7,7 +7,14 @@ import {
 } from "@autograph/work-session-tools/labels";
 import type { CanvasClient } from "./client";
 import { formatMoney } from "./money";
-import { relationKey, relationKeyFilter, titleField, type RelationKey } from "./record-values";
+import { listLabelRecords } from "./record-names";
+import {
+  titleField,
+  visibleRecordLabel,
+  relationKey,
+  relationKeyFilter,
+  type RelationKey,
+} from "./record-values";
 
 type FieldValue = NonNullable<WorkChange["value"]>;
 /** A record by model and key: an entry's own record id, or a relation's key as stored. */
@@ -78,18 +85,17 @@ export function useRecordNames(
     let live = true;
     void Promise.all(
       missing.map(async (ref): Promise<[string, string | null]> => {
-        const field = titleField(labels.modelById(ref.model_id));
-        if (field === undefined) return [refKey(ref), null];
+        const model = labels.modelById(ref.model_id);
+        if (model === undefined || titleField(model) === undefined) return [refKey(ref), null];
         try {
-          const [record] = await client.data.list(ref.model_id, {
+          const [record] = await listLabelRecords(client, model, {
             asOf,
-            select: ["id", field.name],
             work: { sessionId },
             where: [relationKeyFilter(ref.key)],
             limit: 1,
           });
-          const value = record?.[field.name];
-          return [refKey(ref), typeof value === "string" && value.trim() !== "" ? value : null];
+          if (record === undefined) return [refKey(ref), null];
+          return [refKey(ref), visibleRecordLabel(model, record)];
         } catch {
           return [refKey(ref), null];
         }
@@ -97,9 +103,8 @@ export function useRecordNames(
     ).then((found) => {
       if (!live) return;
       setRead((current) => {
-        const names = new Map(current.names);
-        // A record that stops reading (removed) keeps the name it was shown with.
-        for (const [key, name] of found) names.set(key, name ?? current.names.get(key) ?? null);
+        const names = new Map(current.generation === generation ? current.names : []);
+        for (const [key, name] of found) names.set(key, name);
         return { generation, names };
       });
     });

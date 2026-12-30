@@ -241,6 +241,48 @@ fn generated_field_groups_preserve_order_and_storage_identity() {
 }
 
 #[test]
+fn generated_identifying_fields_preserve_order_and_storage_identity() {
+    let compiled = compile_manifest_json(
+        &json!({
+            "app_id": "directory",
+            "customer_id": "tenant",
+            "version": "v1",
+            "models": [
+                {
+                    "id": "person", "kind": "entity", "label": "Person",
+                    "display_field_id": "name",
+                    "identifying_fields": ["Work-Email", "region_code"],
+                    "fields": [
+                        {"id": "name", "name": "fullName", "label": "Name", "type": "text"},
+                        {"id": "work_email", "name": "emailAddress", "label": "Work email", "type": "text"},
+                        {"id": "region_code", "label": "Region", "type": "iso_country"}
+                    ]
+                },
+                {
+                    "id": "team", "kind": "entity", "label": "Team",
+                    "fields": [{"id": "name", "label": "Name", "type": "text"}],
+                    "identifying_fields": []
+                },
+                {
+                    "id": "office", "kind": "entity", "label": "Office",
+                    "fields": [{"id": "name", "label": "Name", "type": "text"}]
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let generated = data_plane::compile(&compiled).unwrap();
+    let models = generated["manifest"]["models"].as_array().unwrap();
+    assert_eq!(
+        models[0]["identifying_fields"],
+        json!(["work_email", "region_code"])
+    );
+    assert!(models[1].get("identifying_fields").is_none());
+    assert!(models[2].get("identifying_fields").is_none());
+}
+
+#[test]
 fn generated_operations_keep_model_constraints_and_active_custom_fields_only() {
     let mut compiled = fixture();
     compiled.extras.constraints = vec![

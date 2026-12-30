@@ -246,3 +246,41 @@ test("isolates malformed keys so readable canonical neighbors still resolve", as
     limit: 1,
   });
 });
+
+test("a fresh read removes revoked identifying context and names from staged work", async () => {
+  const { client } = memory();
+  const change = {
+    model_id: person.id,
+    record_id: ids.ada,
+    field_id: "f_name",
+    value: text("Ada II"),
+  };
+  await client.session.request({ operation: "stage", ...edit(), changes: [change] });
+  const session = await client.session.request({ operation: "get", ...edit(), overlay: false });
+  const { entries } = await client.session.request({
+    operation: "entries",
+    session_id: session.id,
+  });
+  const source = {
+    ...client,
+    definition: { ...client.definition, models: [{ ...person, identifying_fields: ["f_team"] }] },
+  };
+  let denied: string | undefined;
+  vi.spyOn(source.data, "list").mockImplementation(async (_, query) => {
+    if (denied && query.select?.includes(denied))
+      throw Object.assign(new Error("restricted"), { envelope: { code: "authorization_denied" } });
+    return [{ id: ids.ada, name: "Ada II", team: "eng" }];
+  });
+  const { result, rerender } = renderHook(
+    (generation: number) =>
+      useStagedNames(source, { sessionId: session.id, asOf, generation, entries }),
+    { initialProps: 1 },
+  );
+  await waitFor(() => expect(result.current.recordName(change)).toBe("Ada II · Engineering"));
+  denied = "team";
+  rerender(2);
+  await waitFor(() => expect(result.current.recordName(change)).toBe("Ada II"));
+  denied = "name";
+  rerender(3);
+  await waitFor(() => expect(result.current.recordName(change)).toBe("Person"));
+});

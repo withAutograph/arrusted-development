@@ -652,6 +652,7 @@ fn compile_catalog(catalog: DomainCatalog) -> CompiledManifest {
             notes: source.notes,
             fields,
             field_groups: vec![],
+            identifying_fields: vec![],
             many_relations,
             inverse_relations: if source.kind == ManifestModelKind::Lookup {
                 source.inverse_relations

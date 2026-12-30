@@ -123,6 +123,13 @@ manifest: #AppManifest & {
 
 Store a one-off amount as a `number` with a separate `iso_currency` field, as above. Use `money_rate` for an amount per period, such as a salary. When you sum one-off amounts, group by currency and read each group. The overall total adds different currencies together.
 
+For records with the same title, add `identifying_fields: ["site", "code"]`
+beside `display_field_id` in the model. Use active scalar fields such as text
+or enum values. Canvas, Review, Explore and pickers can then show
+`Printer · East · P12`. MCP record results use the fields selected for that
+read. Only permitted values at the selected date appear. Keep using record
+IDs to distinguish records, even when their labels look unique.
+
 > **Note on `authorization:`:** Single-team workspace access works out of the box without declaring `authorization:`. When you declare an `authorization:` block, DB/API reads, writes, Drafts, Revert, `change_set_diff`, `recent_activity`, Canvas Save/Review, and `agent_run` recording all enforce policy grants. Every write, draft management, approve, and revert operation enforces **`write ⊆ read`** (callers must hold `read` grants on `$id` plus every written or changed field — and on all non-null predecessor fields for `delete` — in addition to CRUD write grants), and `$historyActorId` / `$historyNotes` on `'history'` grants gate change-set and thread metadata. *Upgrading from `0.2`:* ensure every write-capable role includes `$id` and all written fields in `read_fields` (plus all readable fields needed for `delete`) before running `arrusted compile && arrusted migrate`.
 
 By default a record starts on its supplied effective date. For a reference

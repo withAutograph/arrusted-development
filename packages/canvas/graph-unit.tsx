@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { DataDefinition, DataField, DataModel } from "@autograph/generated-app-runtime/data";
 import { Button } from "@autograph/components";
 import { RelationGraph, type RelationGraphGroup, type RelationGraphItem } from "@modules/org-chart";
-import { createLabelIndex, fieldHeader, modelLabel } from "@autograph/work-session-tools/labels";
+import {
+  createLabelIndex,
+  fieldHeader,
+  formatRecordLabel,
+  modelLabel,
+} from "@autograph/work-session-tools/labels";
 import { z } from "zod";
 
 import { failureMessage, type CanvasClient, type CanvasRecord } from "./client";
@@ -125,13 +130,8 @@ export function GraphUnit({ client, unitId, config, session, selection: store }:
     const scope = { asOf, work: { sessionId } };
     // Another unit's selection filters the records listed; a record opened by id is always shown.
     const [modelWhere = []] = JSON.parse(whereKey) as ReturnType<typeof whereFor>[];
-    const nameOf = (model: DataModel, record: CanvasRecord | undefined) => {
-      const field = titleField(model);
-      const value = field === undefined ? undefined : record?.[field.name];
-      return typeof value === "string" && value.trim() !== ""
-        ? value
-        : `Unnamed ${modelLabel(model)}`;
-    };
+    const nameOf = (model: DataModel, record: CanvasRecord | undefined) =>
+      formatRecordLabel(model, record, { fallback: `Unnamed ${modelLabel(model)}` });
     // Relations hold a record id or an external key; each reads by its own key type.
     const byKey = async (model: DataModel, key: RelationKey) =>
       (

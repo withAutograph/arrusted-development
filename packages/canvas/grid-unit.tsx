@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { Button, cx } from "@autograph/components";
+import { Button, cx, RelationSearchGeneration } from "@autograph/components";
 import { ChevronRight } from "@autograph/icons";
 import type { DataModel, QueryInput, WorkChange } from "@autograph/generated-app-runtime/data";
 import { createLabelIndex, fieldHeader, modelLabel } from "@autograph/work-session-tools/labels";
@@ -33,6 +33,7 @@ import { useEditableRowVersionGridPreview } from "@modules/editable-grid/useEdit
 
 import { failureMessage, type CanvasClient, type CanvasRecord } from "./client";
 import { formatMoney, formatNumber } from "./money";
+import { listLabelRecords } from "./record-names";
 import {
   creationMarkField,
   draftMark,
@@ -447,21 +448,20 @@ function useRelationOptions(
     void Promise.all(
       targets.map(async (target) => {
         const title = titleField(target);
-        const records = await client.data.list(target.id, {
+        const records = await listLabelRecords(client, target, {
           asOf: input.asOf!,
           work: { sessionId: input.sessionId! },
           ...(title === undefined ? {} : { orderBy: [{ field: title.name, direction: "asc" }] }),
           limit: pageSize,
-        });
+        }).catch(() => []);
         return [target.id, records.map((record) => option(target, record))] as const;
       }),
-    )
-      .then((entries) => {
-        if (live) setLoaded(Object.fromEntries(entries));
-      })
-      .catch(() => {
-        // Links then label as unknown records; the grid itself still loads.
-      });
+    ).then((entries) => {
+      if (!live) return;
+      // A search pick is provisional. Only fresh reads may supply names after a refresh.
+      setPicked({});
+      setLoaded(Object.fromEntries(entries));
+    });
     return () => {
       live = false;
     };
@@ -515,7 +515,7 @@ function useRelationOptions(
 
   useEffect(() => {
     const missing = JSON.parse(missingKey) as [string, RelationKey][];
-    if (input.sessionId === null || input.asOf === null || missing.length === 0) return;
+    if (input.sessionId === null || input.asOf === null) return;
     const scope = { asOf: input.asOf, work: { sessionId: input.sessionId } };
     let live = true;
     void (async () => {
@@ -527,9 +527,11 @@ function useRelationOptions(
             const target = targets.find((item) => item.id === targetId);
             if (target === undefined) return;
             // A link that cannot be read stays an unknown record.
-            const [record] = await client.data
-              .list(target.id, { ...scope, where: [relationKeyFilter(key)], limit: 1 })
-              .catch(() => []);
+            const [record] = await listLabelRecords(client, target, {
+              ...scope,
+              where: [relationKeyFilter(key)],
+              limit: 1,
+            }).catch(() => []);
             if (record !== undefined) (found[target.id] ??= []).push(option(target, record));
           }),
         );
@@ -584,7 +586,7 @@ function useRelationOptions(
               async (query: string) => {
                 const { sessionId, asOf } = sessionRef.current;
                 if (sessionId === null || asOf === null) return { options: [], truncated: false };
-                const records = await client.data.list(target.id, {
+                const records = await listLabelRecords(client, target, {
                   asOf,
                   work: { sessionId },
                   // An empty query (the picker opening) lists the first options.
@@ -1302,7 +1304,7 @@ export function GridUnit({
 
   if (model === undefined) return <Message>This model is not in the app.</Message>;
   const noun = modelLabel(model);
-  return (
+  const content = (
     <div
       className={cx(
         "flex h-full min-h-[var(--space-0)] flex-col",
@@ -1408,6 +1410,11 @@ export function GridUnit({
         </footer>
       )}
     </div>
+  );
+  return (
+    <RelationSearchGeneration.Provider value={generation}>
+      {content}
+    </RelationSearchGeneration.Provider>
   );
 }
 

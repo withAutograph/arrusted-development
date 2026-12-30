@@ -194,19 +194,19 @@ pub fn compile_with_predecessors(
             }
             field["storage"] = json!("declared");
         }
+        let declared_field_ids = field_ids
+            .iter()
+            .map(|field_id| {
+                normalize_identifier(field_id)
+                    .map(|normalized| (normalized, field_id))
+                    .map_err(|issue| issue.message)
+            })
+            .collect::<Result<BTreeMap<_, _>, _>>()?;
         let field_groups = metadata
             .filter(|entry| !entry.field_groups.is_empty())
             .map(|entry| {
                 // Validation accepts equivalent spellings. The generated
                 // definition must use the exact IDs its fields carry.
-                let declared_ids = field_ids
-                    .iter()
-                    .map(|field_id| {
-                        normalize_identifier(field_id)
-                            .map(|normalized| (normalized, field_id))
-                            .map_err(|issue| issue.message)
-                    })
-                    .collect::<Result<BTreeMap<_, _>, _>>()?;
                 entry
                     .field_groups
                     .iter()
@@ -217,12 +217,29 @@ pub fn compile_with_predecessors(
                             .map(|field_id| {
                                 let normalized = normalize_identifier(field_id)
                                     .map_err(|issue| issue.message)?;
-                                declared_ids.get(&normalized).ok_or_else(|| {
+                                declared_field_ids.get(&normalized).ok_or_else(|| {
                                     format!("unknown field group field: {id}.{field_id}")
                                 })
                             })
                             .collect::<Result<Vec<_>, _>>()?;
                         Ok(json!({"id": group.id, "label": group.label, "fields": fields}))
+                    })
+                    .collect::<Result<Vec<_>, String>>()
+            })
+            .transpose()?;
+        let identifying_fields = metadata
+            .filter(|entry| !entry.identifying_fields.is_empty())
+            .map(|entry| {
+                entry
+                    .identifying_fields
+                    .iter()
+                    .map(|field_id| {
+                        let normalized =
+                            normalize_identifier(field_id).map_err(|issue| issue.message)?;
+                        declared_field_ids
+                            .get(&normalized)
+                            .map(|resolved| (*resolved).clone())
+                            .ok_or_else(|| format!("unknown identifying field: {id}.{field_id}"))
                     })
                     .collect::<Result<Vec<_>, String>>()
             })
@@ -467,6 +484,9 @@ pub fn compile_with_predecessors(
         }
         if let Some(field_groups) = field_groups {
             operation_model["field_groups"] = json!(field_groups);
+        }
+        if let Some(identifying_fields) = identifying_fields {
+            operation_model["identifying_fields"] = json!(identifying_fields);
         }
         // Composite unique sets let `toFormError` attribute a multi-field
         // conflict; omitted when undeclared so existing outputs are unchanged.

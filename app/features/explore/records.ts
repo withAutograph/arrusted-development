@@ -1,6 +1,9 @@
 import type { SchemaAuthorizationGrant } from "arrusted";
 import {
   createDataClient,
+  formatRecordLabel,
+  labelFieldsOf,
+  titleFieldOf,
   type DataContext,
   type DataDefinition,
   type DataField,
@@ -113,42 +116,38 @@ export function exploreReader(
         if (records.size > resultLimit) break search;
       }
     }
-    // A match can come from a field granted separately from the title. Look
-    // up just the missing names under the same permissions and date.
-    if ("query" in filter && title) {
-      const ids = [...records.values()]
-        .slice(0, resultLimit)
-        .filter((row) => !Object.hasOwn(row.values, title.name))
-        .map((row) => row.id);
-      if (ids.length)
-        await collect({
-          asOf,
-          select: ["id", title.name],
-          where: [{ field: "id", op: "in", value: ids }],
-          limit: ids.length,
-        });
+    // Compute labels only for this page. A restricted field must never
+    // change which records matched the search, even with disjoint grants.
+    if ("query" in filter) {
+      const page = [...records.values()].slice(0, resultLimit);
+      for (const field of labelFieldsOf(model)) {
+        if (!selections.some((fields) => fields.includes(field))) continue;
+        const ids = page
+          .filter((row) => !Object.hasOwn(row.values, field.name))
+          .map((row) => row.id);
+        if (ids.length)
+          await collect({
+            asOf,
+            select: ["id", field.name],
+            where: [{ field: "id", op: "in", value: ids }],
+            limit: ids.length,
+          });
+      }
     }
     return [...records.values()];
   };
 }
 
 export function titleField(model: DataModel) {
-  const fields = activeFields(model);
-  const text = fields.filter((field) => field.type === "text");
-  return (
-    fields.find((field) => field.id === model.display_field_id) ??
-    text.find((field) => !field.is_unique) ??
-    text[0]
-  );
+  return titleFieldOf(model);
 }
 
 export function recordName(model: DataModel, row: RecordView) {
-  const title = titleField(model);
-  if (title && !Object.hasOwn(row.values, title.name)) return "Name unavailable";
-  const value = title && row.values[title.name];
-  return typeof value === "string" && value.trim()
-    ? value
-    : "Untitled " + (model.label ?? model.name);
+  const modelLabel = typeof model.label === "string" ? model.label : model.name;
+  return formatRecordLabel(model, row.values, {
+    fallback: "Untitled " + modelLabel,
+    unavailableTitle: "Name unavailable",
+  });
 }
 
 export function detailGroups(model: DataModel, record: RecordView) {

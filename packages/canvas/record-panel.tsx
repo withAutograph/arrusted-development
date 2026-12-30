@@ -17,7 +17,7 @@ import type { FieldValue } from "@contracts";
 
 import { failureMessage, type CanvasClient, type CanvasRecord } from "./client";
 import { useCommentMode } from "./comment-mode";
-import { readRecordNames, recordNameKey, type RecordRef } from "./record-names";
+import { listLabelRecords, readRecordNames, recordNameKey, type RecordRef } from "./record-names";
 import {
   creationMarkField,
   draftMark,
@@ -32,7 +32,6 @@ import {
   relationKeys,
   shownFields,
   titleField,
-  titleSelection,
   type RelationKey,
 } from "./record-values";
 import { useLeavingEntries } from "./leaving";
@@ -105,6 +104,7 @@ function RelationListEditor({
   labels,
   fieldId,
   targetId,
+  generation,
   asOf,
   sessionId,
   currentKeys,
@@ -117,6 +117,7 @@ function RelationListEditor({
   labels: LabelIndex;
   fieldId: string;
   targetId: string;
+  generation: number;
   asOf: string | null;
   sessionId: string | null;
   currentKeys: readonly RelationKey[];
@@ -135,10 +136,12 @@ function RelationListEditor({
 
   const target = labels.modelById(targetId);
   const title = titleField(target);
-  const scopeKey = `${targetId}|${asOf ?? ""}|${sessionId ?? ""}|${editable ? "1" : "0"}|${query.trim()}`;
+  const scopeKey = `${generation}|${targetId}|${asOf ?? ""}|${sessionId ?? ""}|${editable ? "1" : "0"}|${query.trim()}`;
 
   useEffect(() => {
     setOffset(0);
+    setOptions([]);
+    setHasMore(false);
   }, [scopeKey]);
 
   useEffect(() => {
@@ -151,18 +154,16 @@ function RelationListEditor({
     const trimmed = query.trim();
     let live = true;
     if (offset > 0) setLoadingMore(true);
-    void client.data
-      .list(target.id, {
-        asOf,
-        select: titleSelection(target),
-        work: { sessionId },
-        ...(trimmed !== "" && title !== undefined
-          ? { search: { query: trimmed, fields: [title.name] } }
-          : {}),
-        ...(title !== undefined ? { orderBy: [{ field: title.name, direction: "asc" }] } : {}),
-        limit: PAGE_SIZE,
-        offset,
-      })
+    void listLabelRecords(client, target, {
+      asOf,
+      work: { sessionId },
+      ...(trimmed !== "" && title !== undefined
+        ? { search: { query: trimmed, fields: [title.name] } }
+        : {}),
+      ...(title !== undefined ? { orderBy: [{ field: title.name, direction: "asc" }] } : {}),
+      limit: PAGE_SIZE,
+      offset,
+    })
       .then((items) => {
         if (!live) return;
         const page = items.map((item) => ({ id: item.id, label: recordTitle(target, item) }));
@@ -192,7 +193,7 @@ function RelationListEditor({
     return () => {
       live = false;
     };
-  }, [client, target, title, asOf, sessionId, editable, query, offset]);
+  }, [client, target, title, asOf, sessionId, editable, query, offset, generation]);
 
   const loadMore = () => {
     if (loadingMore || !hasMore) return;
@@ -747,6 +748,7 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
             }
             fieldId={item.id}
             key={`${identity}:${item.id}`}
+            generation={generation}
             labels={labels}
             names={names}
             sessionId={sessionId}

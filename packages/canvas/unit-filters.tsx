@@ -7,7 +7,8 @@ import { chartFilterLimit, type ChartFilter } from "@autograph/work-session-tool
 
 import { distinctLabels, resolveChartSpec } from "./chart-spec";
 import type { CanvasClient } from "./client";
-import { naturalOrder, titleField } from "./record-values";
+import { listLabelRecords } from "./record-names";
+import { titleField, naturalOrder, visibleRecordLabel } from "./record-values";
 import type { UnitSession } from "./use-canvas-session";
 
 export type PickerOption = {
@@ -175,21 +176,17 @@ function useRelationOptions(
       // Each target on its own: one unreadable lookup leaves the others' pickers.
       (JSON.parse(targetsKey) as string[]).map(async (target) => {
         const model = labels.modelById(target);
-        const title = titleField(model);
-        if (model === undefined || title === undefined) return [target, []] as const;
+        if (model === undefined || titleField(model) === undefined) return [target, []] as const;
         try {
-          const records = await client.data.list(model.id, {
+          const records = await listLabelRecords(client, model, {
             asOf,
             work: { sessionId },
-            select: ["id", title.name],
             limit: filterOptionLimit,
           });
           const named = records
             .flatMap((record) => {
-              const name = record[title.name];
-              return typeof name === "string" && name.trim() !== ""
-                ? [{ value: record.id, label: name }]
-                : [];
+              const label = visibleRecordLabel(model, record);
+              return label === null ? [] : [{ value: record.id, label }];
             })
             .toSorted((a, b) => naturalOrder.compare(a.label, b.label));
           // Records named alike stay apart: "Sales", "Sales (2)", as charts name them.

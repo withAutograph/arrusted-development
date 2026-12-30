@@ -2,7 +2,9 @@ import type { DataDefinition, DataField, DataModel } from "@autograph/generated-
 import {
   encodeCell,
   fieldHeader,
+  formatRecordLabel,
   modelLabel,
+  visibleRecordLabel,
   titleFieldOf,
   type LabelIndex,
 } from "@autograph/work-session-tools/labels";
@@ -46,14 +48,7 @@ export function titleField(model: DataModel | undefined): DataField | undefined 
   return titleFieldOf(model);
 }
 
-/**
- * The columns needed to name a model's records: its id and title column when
- * it has one, else only its id.
- */
-export function titleSelection(model: DataModel | undefined): string[] {
-  const title = titleField(model);
-  return title === undefined || title.name === "id" ? ["id"] : ["id", title.name];
-}
+export { visibleRecordLabel };
 
 /** Natural order of names: "L3" before "L4" before "L10". */
 export const naturalOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
@@ -116,12 +111,9 @@ export const relationKeyFilter = (key: RelationKey) => ({
   value: key.value,
 });
 
-/** A record's name as people read it: its title column, else "Untitled <model>". */
+/** A record's name as people read it: its title column plus permitted identifying context. */
 export function recordTitle(model: DataModel, record: CanvasRecord | undefined): string {
-  const field = titleField(model);
-  const value = field === undefined ? undefined : record?.[field.name];
-  if (typeof value === "number") return String(value);
-  return typeof value === "string" && value.trim() !== "" ? value : `Untitled ${modelLabel(model)}`;
+  return formatRecordLabel(model, record, { fallback: `Untitled ${modelLabel(model)}` });
 }
 
 /**

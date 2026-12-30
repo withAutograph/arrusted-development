@@ -48,6 +48,7 @@ import type {
   VisibleRecord,
 } from "../contracts";
 export type { RecentActivityEntry, ReplacedDraftChangeSet };
+export { formatRecordLabel, labelFieldsOf, readLabelRows, titleFieldOf } from "./record-labels";
 
 export type FieldChange = FieldHistoryEntry & {
   previous_value: NonNullable<FieldHistoryEntry["value"]> | null;
@@ -84,6 +85,8 @@ export type DataModel = {
   temporal?: ModelTemporal;
   /** The field used to name records, or null when no display field was declared. */
   display_field_id?: string | null;
+  /** Optional ordered declared field IDs shown beside titles to distinguish equal titles. */
+  identifying_fields?: readonly string[];
   fields: readonly DataField[];
   /** Authored display groups in order. Fields are stable schema IDs. */
   field_groups?: readonly { id: string; label: string; fields: readonly string[] }[];
