@@ -21,7 +21,7 @@ export type FilterValueOption = {
   label: string;
 };
 
-export type NumericFilterFormatter = (value: number | string) => string;
+export type NumericFilterFormatter = (value: number | `${number}`) => string;
 
 type FilterColumn = Pick<FilterField, "id" | "label"> & {
   filterType?: FilterField["type"];
@@ -80,7 +80,7 @@ export function parseFilterDecimal(value: unknown) {
   return isPlainFilterDecimal(value) ? parseDecimal(value) : null;
 }
 
-function isPlainFilterDecimal(value: unknown): value is string {
+function isPlainFilterDecimal(value: unknown): value is `${number}` {
   return (
     typeof value === "string" && value.length <= MAX_FILTER_TEXT_LENGTH && PLAIN_DECIMAL.test(value)
   );
@@ -363,8 +363,12 @@ export function formatFilterValue(
   formatter?: NumericFilterFormatter,
 ) {
   if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (formatter && (field.type === "number" || field.type === "decimal")) {
-    if (matchesFieldType(value, field.type)) return formatter(value);
+  if (
+    formatter &&
+    ((field.type === "number" && typeof value === "number" && Number.isFinite(value)) ||
+      (field.type === "decimal" && isPlainFilterDecimal(value)))
+  ) {
+    return formatter(value);
   }
   if (typeof value === "string") {
     return field.options?.find((option) => option.value === value)?.label ?? value;

@@ -568,7 +568,7 @@ function TableHarness(props: {
       ]}
       rows={operationalRows}
       {...(props.selectionDisabled
-        ? {}
+        ? { selectedRowIds: undefined, onSelectedRowIdsChange: undefined }
         : { selectedRowIds, onSelectedRowIdsChange: setSelectedRowIds })}
       sort={sort}
       onSortChange={setSort}
@@ -837,7 +837,7 @@ describe("OperationalDataTable", () => {
       />,
     );
     expect(screen.getByRole("cell", { name: "001" })).toBeInTheDocument();
-    expect(screen.queryByRole("cell", { name: "1", exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("cell", { name: "1" })).not.toBeInTheDocument();
   });
 
   it("matches membership values with OR and separate conditions with AND", () => {
