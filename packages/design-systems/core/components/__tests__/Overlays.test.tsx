@@ -8,10 +8,40 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { DateField } from "../DateField";
 import { Disclosure } from "../Disclosure";
 import { TabPanel } from "../Display";
-import { ExplainedValue, Modal, Popover } from "../Overlays";
+import { DropdownMenu, ExplainedValue, Modal, Popover } from "../Overlays";
 import { Sheet } from "../sheet/sheet";
 
 afterEach(cleanup);
+
+describe("Popover alignment", () => {
+  it("lines up with the trigger's start edge unless asked for the end", () => {
+    const { rerender } = render(
+      <Popover open trigger={<button type="button">Trigger</button>}>
+        Panel
+      </Popover>,
+    );
+    expect(screen.getByText("Panel")).toHaveClass("left-0");
+    rerender(
+      <Popover open align="end" trigger={<button type="button">Trigger</button>}>
+        Panel
+      </Popover>,
+    );
+    expect(screen.getByText("Panel")).toHaveClass("right-0");
+    expect(screen.getByText("Panel")).not.toHaveClass("left-0");
+    expect(screen.getByText("Panel")).toHaveAttribute("data-origin", "top-right");
+    rerender(
+      <DropdownMenu
+        open
+        align="end"
+        trigger={<button type="button">Trigger</button>}
+        items={[{ id: "a", label: "Archive" }]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Archive" }).closest("[data-origin]")).toHaveClass(
+      "right-0",
+    );
+  });
+});
 
 describe("Popover dismissal", () => {
   it("requests controlled dismissal only for Escape and outside pointerdown", () => {

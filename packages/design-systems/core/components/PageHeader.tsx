@@ -6,11 +6,19 @@ export function PageHeader(props: {
   title: ReactNode;
   subtitle?: ReactNode;
   actions?: ReactNode;
+  /** Stacks the actions under a full-width title on phones. */
+  stackOnMobile?: boolean;
   className?: string;
 }) {
-  const { title, subtitle, actions, className } = props;
+  const { title, subtitle, actions, stackOnMobile = false, className } = props;
   return (
-    <header className={cx("flex flex-wrap items-end gap-[var(--space-4)]", className)}>
+    <header
+      className={cx(
+        "flex flex-wrap gap-[var(--space-4)]",
+        stackOnMobile ? "flex-col items-stretch sm:flex-row sm:items-end" : "items-end",
+        className,
+      )}
+    >
       <div className="min-w-[min(18rem,100%)] flex-1">
         <Typography as="h1" variant="page-title" className="m-0">
           {title}
