@@ -743,7 +743,7 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
                 : null
             }
             fieldId={item.id}
-            key={`${identity}:${item.id}`}
+            key={`${identity}:${item.id}:${generation}`}
             labels={labels}
             names={names}
             sessionId={sessionId}

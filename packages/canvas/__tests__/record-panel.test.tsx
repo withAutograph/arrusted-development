@@ -241,7 +241,7 @@ it("distinguishes duplicate titles with identifying fields, omits denied fields,
     type: "relation_list",
     target_model: person.id,
     required: false,
-    readOnly: true,
+    readOnly: false,
   } as const;
   const location = {
     id: "f_location",
@@ -301,6 +301,13 @@ it("distinguishes duplicate titles with identifying fields, omits denied fields,
             f_location: text("UK"),
           },
         },
+        ...Array.from({ length: 100 }, (_, i) => ({
+          id: personId(i + 3),
+          values: {
+            f_person_name: text(`Extra ${String(i).padStart(3, "0")}`),
+            f_role: text("Specialist"),
+          },
+        })),
       ],
     },
     session: { id: sessionId, title: "Q4 planning", as_of: asOf },
@@ -311,9 +318,15 @@ it("distinguishes duplicate titles with identifying fields, omits denied fields,
   await within(panel).findByRole("heading", { name: "Billing migration · Northwind" });
   await waitFor(() =>
     expect(
-      Array.from(panel.querySelectorAll("[data-relation-chip]"), (chip) => chip.textContent),
+      Array.from(
+        panel.querySelectorAll("[data-relation-chip]"),
+        (chip) => chip.querySelector("span")?.textContent,
+      ),
     ).toEqual(["Alex Chen · Engineering lead · US", "Alex Chen · Product manager · UK"]),
   );
+
+  fireEvent.click(await within(panel).findByRole("button", { name: "Load more" }));
+  await within(panel).findByRole("option", { name: "Extra 099 · Specialist" });
 
   // Denied identifying field (`role`) is omitted cleanly without failing or exposing its value,
   // while historical `asOf` reads never fall back to current values.
@@ -346,4 +359,12 @@ it("distinguishes duplicate titles with identifying fields, omits denied fields,
       .filter(([modelId]) => modelId === person.id)
       .every(([, query]) => query.asOf === historicalDate),
   ).toBe(true);
+
+  // A refresh invalidates both the visible options and earlier pages.
+  await stageAs(client.session, [change(1, "f_client", text("New client"))]);
+  await within(panel).findByRole("option", { name: "Extra 000" });
+  expect(panel).not.toHaveTextContent("Specialist");
+  fireEvent.click(await within(panel).findByRole("button", { name: "Load more" }));
+  await within(panel).findByRole("option", { name: "Extra 099" });
+  expect(panel).not.toHaveTextContent("Specialist");
 });
