@@ -1229,6 +1229,7 @@ fn history_refuses_required_field_reintroduction_and_preserves_aliases() {
             aliases: vec![],
             notes: None,
             field_groups: vec![],
+            identifying_fields: vec![],
         });
     let mut renamed_again = renamed.clone();
     renamed_again.extras.model_metadata.last_mut().unwrap().name = Some("again".into());

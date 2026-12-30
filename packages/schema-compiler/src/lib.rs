@@ -835,7 +835,6 @@ fn normalize_manifest(manifest: &mut AppManifest) -> Result<(), CompileError> {
             .or((model.kind == ManifestModelKind::Lookup).then_some("name"))
             .and_then(|field_id| normalize_identifier(field_id).ok());
         let mut seen_identifying = BTreeSet::new();
-        let mut resolved_identifying = Vec::with_capacity(model.identifying_fields.len());
         for field_id in &model.identifying_fields {
             let path = format!("models.{}.identifying_fields.{field_id}", model.id);
             let normalized = compiler_identifier(&path, field_id)?;
@@ -888,9 +887,7 @@ fn normalize_manifest(manifest: &mut AppManifest) -> Result<(), CompileError> {
                     ),
                 ));
             }
-            resolved_identifying.push(field.id.clone());
         }
-        model.identifying_fields = resolved_identifying;
 
         let mut group_ids = BTreeSet::new();
         let mut grouped_field_ids = BTreeSet::new();

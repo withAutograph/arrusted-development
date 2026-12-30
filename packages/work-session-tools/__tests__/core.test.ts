@@ -1620,7 +1620,9 @@ describe("identifying fields", () => {
           metadata: {},
           many_relations: {},
           values: {
-            owner: { type: "text", value: "Alex Chen" },
+            ...(!selected || selected.includes("owner")
+              ? { owner: { type: "text", value: "Alex Chen" } }
+              : {}),
             stage: { type: "enum", value: index ? "done" : "draft" },
             ...(!restricted ? { score: { type: "number", value: index ? "17" : "42" } } : {}),
           },
@@ -1637,9 +1639,6 @@ describe("identifying fields", () => {
       expect(described).toMatchObject({
         ok: true,
         data: {
-          models: [
-            expect.objectContaining({ model: "Item", identifying_fields: ["Stage", "Score"] }),
-          ],
           selection: {
             records: ids.map((record_id, i) => ({ model: "Item", record_id, record: expected[i] })),
           },
@@ -1658,6 +1657,21 @@ describe("identifying fields", () => {
         ok: true,
         data: { records: ids.map((record_id, i) => ({ record_id, label: expected[i] })) },
       });
+      const partial = await identifiedCore.call(
+        "find_records",
+        {
+          session_id: sessionId,
+          model: "Item",
+          columns: ["Stage"],
+        },
+        call(h.context, "partial"),
+      );
+      expect(partial.ok).toBe(true);
+      if (partial.ok) {
+        const { records } = partial.data as { records: unknown[] };
+        expect(records).toHaveLength(2);
+        for (const row of records) expect(row).not.toHaveProperty("label");
+      }
     },
   );
 

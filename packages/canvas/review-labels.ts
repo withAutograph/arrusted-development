@@ -3,15 +3,14 @@ import type { DataField, WorkChange } from "@autograph/generated-app-runtime/dat
 import {
   createLabelIndex,
   displayWire,
-  modelLabel,
   type LabelIndex,
 } from "@autograph/work-session-tools/labels";
 import type { CanvasClient } from "./client";
 import { formatMoney } from "./money";
 import { listLabelRecords } from "./record-names";
 import {
-  labelSelection,
-  recordDisplayParts,
+  titleField,
+  visibleRecordLabel,
   relationKey,
   relationKeyFilter,
   type RelationKey,
@@ -87,7 +86,7 @@ export function useRecordNames(
     void Promise.all(
       missing.map(async (ref): Promise<[string, string | null]> => {
         const model = labels.modelById(ref.model_id);
-        if (model === undefined || labelSelection(model).length <= 1) return [refKey(ref), null];
+        if (model === undefined || titleField(model) === undefined) return [refKey(ref), null];
         try {
           const [record] = await listLabelRecords(client, model, {
             asOf,
@@ -96,8 +95,7 @@ export function useRecordNames(
             limit: 1,
           });
           if (record === undefined) return [refKey(ref), null];
-          const parts = recordDisplayParts(model, record, { fallback: modelLabel(model) });
-          return [refKey(ref), parts.hasTitle || parts.context.length > 0 ? parts.label : null];
+          return [refKey(ref), visibleRecordLabel(model, record)];
         } catch {
           return [refKey(ref), null];
         }
@@ -105,9 +103,8 @@ export function useRecordNames(
     ).then((found) => {
       if (!live) return;
       setRead((current) => {
-        const names = new Map(current.names);
-        // A record that stops reading (removed) keeps the name it was shown with.
-        for (const [key, name] of found) names.set(key, name ?? current.names.get(key) ?? null);
+        const names = new Map(current.generation === generation ? current.names : []);
+        for (const [key, name] of found) names.set(key, name);
         return { generation, names };
       });
     });

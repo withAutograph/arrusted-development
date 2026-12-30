@@ -54,17 +54,6 @@ export function labelFieldsOf(model: DataModel | undefined): DataField[] {
 }
 
 /**
- * The `select` column names needed to label a model's records: `id`, its title column,
- * and any declared identifying fields. Identical to `["id", title.name]` when no
- * identifying fields are declared.
- */
-export function labelSelection(model: DataModel | undefined): string[] {
-  const names = new Set<string>(["id"]);
-  for (const field of labelFieldsOf(model)) names.add(field.name);
-  return [...names];
-}
-
-/**
  * Formats one permitted identifying field value for compact inline display beside a
  * record's title. Empty, absent, or non-scalar values return `null` and are omitted.
  */
@@ -98,7 +87,7 @@ function formatIdentifyingValue(field: DataField, value: unknown): string | null
  * Ordered non-empty identifying values present on `values`. Absent, restricted, null,
  * or blank fields are silently omitted.
  */
-export function identifyingContext(
+function identifyingContext(
   model: DataModel,
   values: Record<string, unknown> | undefined,
 ): string[] {
@@ -119,55 +108,38 @@ export type RecordLabelOptions = {
   unavailableTitle?: string;
 };
 
-export type RecordDisplayParts = {
-  title: string;
-  hasTitle: boolean;
-  context: string[];
-  label: string;
-};
-
-/**
- * Builds the canonical display title and permitted identifying context for a record.
- * Models with no `identifying_fields` return only their title with zero change.
- */
-export function recordDisplayParts(
+/** A visible title and the identifying fields the caller could read. */
+export function visibleRecordLabel(
   model: DataModel,
   values: Record<string, unknown> | undefined,
-  options?: RecordLabelOptions,
-): RecordDisplayParts {
-  const modelName = typeof model.label === "string" ? model.label : model.name;
-  const fallback = options?.fallback ?? `Untitled ${modelName}`;
-  const titleDef = titleFieldOf(model);
-  const titlePresent =
-    titleDef === undefined || (values !== undefined && Object.hasOwn(values, titleDef.name));
-  const rawTitle = titleDef === undefined ? undefined : values?.[titleDef.name];
-  const hasTitle =
-    typeof rawTitle === "number"
-      ? Number.isFinite(rawTitle)
-      : typeof rawTitle === "string" && rawTitle.trim() !== "";
+): string | null {
+  const field = titleFieldOf(model);
+  if (!field || !values || !Object.hasOwn(values, field.name)) return null;
+  const raw = values[field.name];
   const title =
-    titleDef !== undefined && !titlePresent && options?.unavailableTitle !== undefined
-      ? options.unavailableTitle
-      : typeof rawTitle === "number" && Number.isFinite(rawTitle)
-        ? String(rawTitle)
-        : typeof rawTitle === "string" && rawTitle.trim() !== ""
-          ? rawTitle
-          : fallback;
-  const context = identifyingContext(model, values);
-  const label =
-    context.length > 0
-      ? `${title}${RECORD_LABEL_SEPARATOR}${context.join(RECORD_LABEL_SEPARATOR)}`
-      : title;
-  return { title, hasTitle, context, label };
+    typeof raw === "number" && Number.isFinite(raw)
+      ? String(raw)
+      : typeof raw === "string" && raw.trim() !== ""
+        ? raw
+        : null;
+  return title === null
+    ? null
+    : [title, ...identifyingContext(model, values)].join(RECORD_LABEL_SEPARATOR);
 }
 
-/** Formats a record's canonical display label: its title plus permitted identifying fields. */
 export function formatRecordLabel(
   model: DataModel,
   values: Record<string, unknown> | undefined,
   options?: RecordLabelOptions,
 ): string {
-  return recordDisplayParts(model, values, options).label;
+  const label = visibleRecordLabel(model, values);
+  if (label !== null) return label;
+  const title = titleFieldOf(model);
+  if (options?.unavailableTitle && title && (!values || !Object.hasOwn(values, title.name)))
+    return options.unavailableTitle;
+  return (
+    options?.fallback ?? `Untitled ${typeof model.label === "string" ? model.label : model.name}`
+  );
 }
 
 /**
@@ -184,11 +156,7 @@ export async function readLabelRows(
   const title = titleFieldOf(model);
   const fields = identifyingFieldsOf(model);
   const selected = title ? ["id", title.name] : ["id"];
-  const base = await list({ ...query, select: selected }).catch((error: unknown) => {
-    if (!fields.length || !title || query.search || !denied(error)) throw error;
-    const { orderBy: _orderBy, ...rest } = query;
-    return list({ ...rest, select: ["id"] });
-  });
+  const base = await list({ ...query, select: selected });
   const rows: { id: string; [name: string]: unknown }[] = [];
   for (const row of base) {
     if (typeof row.id !== "string") continue;

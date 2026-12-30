@@ -1540,7 +1540,10 @@ describe("Draft threads in the author's Comments pane", () => {
     vi.spyOn(memory.client.data, "list").mockImplementation(async (modelId, query) => {
       if (modelId === "m_project" && query.work === undefined) {
         seenAsOf.push(query.asOf);
-        if (query.select?.includes("client")) throw new Error("authorization_denied");
+        if (query.select?.includes("client"))
+          throw Object.assign(new Error("restricted"), {
+            envelope: { code: "authorization_denied" },
+          });
         const items = await list(modelId, query);
         return items.map((item) =>
           query.asOf === historicalAsOf && item.id === projectId(1) && Object.hasOwn(item, "status")

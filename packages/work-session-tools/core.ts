@@ -21,7 +21,7 @@ import {
   fieldHeader,
   formatRecordLabel,
   identifyingFieldsOf,
-  labelFieldsOf,
+  visibleRecordLabel,
   readLabelRows,
   modelLabel,
   resolveExpression,
@@ -2046,14 +2046,10 @@ function createViews(labels: LabelIndex) {
       overlaps: value.overlaps,
     }),
     record: (model: DataModel, row: Record<string, unknown>) => {
-      const hasIdentifying = identifyingFieldsOf(model).length > 0;
-      const hasLabelField =
-        hasIdentifying && labelFieldsOf(model).some((field) => Object.hasOwn(row, field.name));
+      const label = identifyingFieldsOf(model).length ? visibleRecordLabel(model, row) : null;
       return {
         record_id: row.id,
-        ...(hasLabelField
-          ? { label: formatRecordLabel(model, row, { fallback: `Untitled ${modelLabel(model)}` }) }
-          : {}),
+        ...(label === null ? {} : { label }),
         values: Object.fromEntries(
           model.fields
             .filter((item: DataField) => !item.aliasOf && Object.hasOwn(row, item.name))
@@ -2117,36 +2113,28 @@ function createViews(labels: LabelIndex) {
         revision: session.revision,
         status: session.status,
       },
-      models: definition.models.map((model) => {
-        const identifying = identifyingFieldsOf(model);
-        return {
-          model: modelLabel(model),
-          ...(identifying.length === 0
-            ? {}
-            : { identifying_fields: identifying.map((item) => fieldHeader(item)) }),
-          columns: model.fields
-            .filter((item) => item.lifecycle !== "retired" && !item.aliasOf)
-            .map((item) => ({
-              header: fieldHeader(item),
-              type: item.type,
-              ...(item.required ? { required: true } : {}),
-              ...(item.readOnly ? { read_only: true } : {}),
-              ...(item.type === "enum"
-                ? {
-                    options: labels
-                      .options(item)
-                      .filter((option) => option.lifecycle !== "retired")
-                      .map((option) =>
-                        typeof option.label === "string" ? option.label : option.id,
-                      ),
-                  }
-                : {}),
-              ...(typeof item.target_model === "string"
-                ? { relates_to: labels.modelLabel(item.target_model) }
-                : {}),
-            })),
-        };
-      }),
+      models: definition.models.map((model) => ({
+        model: modelLabel(model),
+        columns: model.fields
+          .filter((item) => item.lifecycle !== "retired" && !item.aliasOf)
+          .map((item) => ({
+            header: fieldHeader(item),
+            type: item.type,
+            ...(item.required ? { required: true } : {}),
+            ...(item.readOnly ? { read_only: true } : {}),
+            ...(item.type === "enum"
+              ? {
+                  options: labels
+                    .options(item)
+                    .filter((option) => option.lifecycle !== "retired")
+                    .map((option) => (typeof option.label === "string" ? option.label : option.id)),
+                }
+              : {}),
+            ...(typeof item.target_model === "string"
+              ? { relates_to: labels.modelLabel(item.target_model) }
+              : {}),
+          })),
+      })),
       ...(() => {
         const parsed = parseLayout(session.layout);
         return parsed.ok

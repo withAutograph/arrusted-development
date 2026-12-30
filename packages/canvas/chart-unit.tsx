@@ -33,7 +33,7 @@ import {
 } from "./chart-spec";
 import { formatMoney } from "./money";
 import { listLabelRecords } from "./record-names";
-import { labelSelection, recordDisplayParts, recordTitle } from "./record-values";
+import { titleField, visibleRecordLabel, recordTitle } from "./record-values";
 import { useCanvasSelection, type SelectionStore } from "./selection";
 import type { UnitSession } from "./use-canvas-session";
 
@@ -155,13 +155,12 @@ export function ChartUnit({
       const target = typeof field?.target_model === "string" ? field.target_model : null;
       const named = new Map<string, string>();
       const targetModel = target === null ? undefined : labels.modelById(target);
-      const canLabel = targetModel !== undefined && labelSelection(targetModel).length > 1;
+      const canLabel = targetModel !== undefined && titleField(targetModel) !== undefined;
       const ids = [...new Set(keys.map(relatedRecordId).filter((id) => id !== null))];
       const fallback = targetModel === undefined ? "Record" : modelLabel(targetModel);
       const labelFor = (row: CanvasRecord) => {
         if (targetModel === undefined) return null;
-        const parts = recordDisplayParts(targetModel, row, { fallback: `Unnamed ${fallback}` });
-        return parts.hasTitle || parts.context.length > 0 ? parts.label : null;
+        return visibleRecordLabel(targetModel, row);
       };
       /** Whether the one read saw every record of the target. */
       let complete = false;

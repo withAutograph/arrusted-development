@@ -1192,7 +1192,7 @@ fn identifying_fields_compile_to_ordered_model_metadata_and_reject_invalid_decla
         .is_empty());
     assert_eq!(
         compiled.extras.model_metadata[1].identifying_fields,
-        vec!["work_email", "status"]
+        vec!["Work-Email", "status"]
     );
 
     let cases: &[(&str, serde_json::Value, &str)] = &[

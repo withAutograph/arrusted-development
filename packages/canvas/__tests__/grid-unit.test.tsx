@@ -1400,7 +1400,9 @@ describe("grid unit", () => {
     const list = deniedMemory.client.data.list.bind(deniedMemory.client.data);
     vi.spyOn(deniedMemory.client.data, "list").mockImplementation(async (modelId, query) => {
       if (modelId === "m_person" && query.select?.includes("role"))
-        throw new Error("authorization_denied");
+        throw Object.assign(new Error("restricted"), {
+          envelope: { code: "authorization_denied" },
+        });
       return list(modelId, query);
     });
     mount(deniedMemory);

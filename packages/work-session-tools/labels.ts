@@ -133,11 +133,8 @@ export function mainModelOrder(definition: Pick<DataDefinition, "models">): Data
 
 export {
   formatRecordLabel,
-  identifyingContext,
   identifyingFieldsOf,
-  labelFieldsOf,
-  labelSelection,
-  recordDisplayParts,
+  visibleRecordLabel,
   titleFieldOf,
   readLabelRows,
 } from "@autograph/generated-app-runtime/record-labels";

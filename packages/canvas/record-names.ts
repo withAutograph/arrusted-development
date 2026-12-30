@@ -43,9 +43,7 @@ export async function listLabelRecords(
     model,
     query,
     (input) => client.data.list(model.id, input),
-    (error) =>
-      kernelErrorCode(error) === "authorization_denied" ||
-      (error instanceof Error && error.message === "authorization_denied"),
+    (error) => kernelErrorCode(error) === "authorization_denied",
   );
 }
 

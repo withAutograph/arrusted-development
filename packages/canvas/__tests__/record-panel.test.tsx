@@ -321,7 +321,7 @@ it("distinguishes duplicate titles with identifying fields, omits denied fields,
   const list = client.data.list.bind(client.data);
   const spy = vi.spyOn(client.data, "list").mockImplementation(async (modelId, query) => {
     if (modelId === person.id && query.select?.includes("role"))
-      throw new Error("authorization_denied");
+      throw Object.assign(new Error("restricted"), { envelope: { code: "authorization_denied" } });
     const items = await list(modelId, query);
     if (modelId === person.id && query.asOf === historicalDate) {
       return items.map((item) =>

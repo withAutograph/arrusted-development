@@ -3,11 +3,8 @@ import {
   encodeCell,
   fieldHeader,
   formatRecordLabel,
-  identifyingContext,
-  identifyingFieldsOf,
-  labelSelection,
   modelLabel,
-  recordDisplayParts,
+  visibleRecordLabel,
   titleFieldOf,
   type LabelIndex,
 } from "@autograph/work-session-tools/labels";
@@ -51,25 +48,15 @@ export function titleField(model: DataModel | undefined): DataField | undefined 
   return titleFieldOf(model);
 }
 
-export { identifyingFieldsOf, labelSelection, recordDisplayParts };
-
-/**
- * The columns needed to name a model's records: its id and title column when
- * it has one, else only its id.
- */
-export function titleSelection(model: DataModel | undefined): string[] {
-  const title = titleField(model);
-  return title === undefined || title.name === "id" ? ["id"] : ["id", title.name];
-}
+export { visibleRecordLabel };
 
 /** Natural order of names: "L3" before "L4" before "L10". */
 export const naturalOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 /**
- * Records in natural order of their name column, then identifying context, then
- * id. The kernel orders names as text ("L10" before "L4"); only a complete set
- * may be re-ordered here, since a page cut in text order would leave records out
- * of place.
+ * Records in natural order of their name column, then id. The kernel orders
+ * names as text ("L10" before "L4"); only a complete set may be re-ordered
+ * here, since a page cut in text order would leave records out of place.
  */
 export function naturalRecordOrder(model: DataModel, records: readonly CanvasRecord[]) {
   const field = titleField(model);
@@ -78,19 +65,12 @@ export function naturalRecordOrder(model: DataModel, records: readonly CanvasRec
     const value = record[field.name];
     return typeof value === "string" || typeof value === "number" ? String(value) : null;
   };
-  const hasIdentifying = identifyingFieldsOf(model).length > 0;
-  const context = (record: CanvasRecord) =>
-    hasIdentifying ? identifyingContext(model, record).join(" · ") : "";
   const byId = (a: CanvasRecord, b: CanvasRecord) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   // Unnamed records last, as the kernel orders nulls in an ascending sort.
   return records.toSorted((a, b) => {
     const [x, y] = [name(a), name(b)];
     if (x === null || y === null) return Number(x === null) - Number(y === null) || byId(a, b);
-    return (
-      naturalOrder.compare(x, y) ||
-      (hasIdentifying ? naturalOrder.compare(context(a), context(b)) : 0) ||
-      byId(a, b)
-    );
+    return naturalOrder.compare(x, y) || byId(a, b);
   });
 }
 
