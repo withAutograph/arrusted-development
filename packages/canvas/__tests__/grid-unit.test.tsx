@@ -1357,6 +1357,46 @@ describe("grid unit", () => {
     });
   });
 
+  it("refreshes a searched link beyond the first page without discarding the query", async () => {
+    const rows = gridRows(1);
+    rows.m_person!.push({
+      id: personId(120),
+      values: { f_person_name: textValue("Zora"), f_role: textValue("Advisor") },
+    });
+    const memory = createMemoryCanvasClient({
+      definition: {
+        ...gridDefinition,
+        models: gridDefinition.models.map((m) =>
+          m.id === "m_person" ? { ...m, identifying_fields: ["f_role"] } : m,
+        ),
+      },
+      rows,
+      session: { id: sessionId, title: "Project", as_of: "2026-10-01" },
+    });
+    const list = memory.client.data.list.bind(memory.client.data);
+    let restricted = false;
+    vi.spyOn(memory.client.data, "list").mockImplementation(async (id, query) => {
+      const result = await list(id, query);
+      return restricted && id === "m_person" && query.select?.includes("role")
+        ? result.filter((row) => row.id !== personId(120))
+        : result;
+    });
+    mount(memory, { pageSize: 1 });
+    await waitFor(() => expect(cell(1, "f_owner")?.textContent).toContain("Maya"));
+    const user = userEvent.setup();
+    // jsdom has no layout or offsetParent for the grid popup.
+    cell(1, "f_owner")!.closest<HTMLElement>(".ag-root-wrapper")!.style.position = "relative";
+    await user.dblClick(cell(1, "f_owner")!);
+    const input = await screen.findByPlaceholderText(/Search owner/i);
+    await user.type(input, "Zora");
+    await screen.findByText("Zora · Advisor");
+    restricted = true;
+    await act(() => stageAs(memory.client.session, [change(1, "f_client", textValue("Acme"))]));
+    await screen.findByText("Zora");
+    expect(input).toHaveValue("Zora");
+    expect(screen.queryByText("Zora · Advisor")).toBeNull();
+  });
+
   it("distinguishes duplicate relation targets in grid cells and pickers while degrading cleanly on denied identifying fields", async () => {
     const identifiedDefinition = {
       ...gridDefinition,

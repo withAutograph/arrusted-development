@@ -104,6 +104,7 @@ function RelationListEditor({
   labels,
   fieldId,
   targetId,
+  generation,
   asOf,
   sessionId,
   currentKeys,
@@ -116,6 +117,7 @@ function RelationListEditor({
   labels: LabelIndex;
   fieldId: string;
   targetId: string;
+  generation: number;
   asOf: string | null;
   sessionId: string | null;
   currentKeys: readonly RelationKey[];
@@ -134,10 +136,12 @@ function RelationListEditor({
 
   const target = labels.modelById(targetId);
   const title = titleField(target);
-  const scopeKey = `${targetId}|${asOf ?? ""}|${sessionId ?? ""}|${editable ? "1" : "0"}|${query.trim()}`;
+  const scopeKey = `${generation}|${targetId}|${asOf ?? ""}|${sessionId ?? ""}|${editable ? "1" : "0"}|${query.trim()}`;
 
   useEffect(() => {
     setOffset(0);
+    setOptions([]);
+    setHasMore(false);
   }, [scopeKey]);
 
   useEffect(() => {
@@ -189,7 +193,7 @@ function RelationListEditor({
     return () => {
       live = false;
     };
-  }, [client, target, title, asOf, sessionId, editable, query, offset]);
+  }, [client, target, title, asOf, sessionId, editable, query, offset, generation]);
 
   const loadMore = () => {
     if (loadingMore || !hasMore) return;
@@ -743,7 +747,8 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
                 : null
             }
             fieldId={item.id}
-            key={`${identity}:${item.id}:${generation}`}
+            key={`${identity}:${item.id}`}
+            generation={generation}
             labels={labels}
             names={names}
             sessionId={sessionId}

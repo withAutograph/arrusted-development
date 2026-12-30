@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { Button, cx } from "@autograph/components";
+import { Button, cx, RelationSearchGeneration } from "@autograph/components";
 import { ChevronRight } from "@autograph/icons";
 import type { DataModel, QueryInput, WorkChange } from "@autograph/generated-app-runtime/data";
 import { createLabelIndex, fieldHeader, modelLabel } from "@autograph/work-session-tools/labels";
@@ -1304,7 +1304,7 @@ export function GridUnit({
 
   if (model === undefined) return <Message>This model is not in the app.</Message>;
   const noun = modelLabel(model);
-  return (
+  const content = (
     <div
       className={cx(
         "flex h-full min-h-[var(--space-0)] flex-col",
@@ -1410,6 +1410,11 @@ export function GridUnit({
         </footer>
       )}
     </div>
+  );
+  return (
+    <RelationSearchGeneration.Provider value={generation}>
+      {content}
+    </RelationSearchGeneration.Provider>
   );
 }
 

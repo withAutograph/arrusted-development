@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   isValidElement,
   useEffect,
   useMemo,
@@ -29,7 +31,11 @@ const EMPTY_OPTIONS: readonly RelationOption[] = [];
 // Wait for a pause in typing before searching; an empty query searches at once.
 export const RELATION_SEARCH_DEBOUNCE_MS = 200;
 
+/** Refresh open searches without replacing the editor or its query. */
+export const RelationSearchGeneration = createContext(0);
+
 type SearchState = {
+  generation: number;
   // The trimmed query these options answer.
   query: string;
   options: readonly RelationOption[];
@@ -41,6 +47,7 @@ type SearchState = {
 // typing. Results for a query the user has since changed are never shown, and
 // its search is aborted.
 export function useRelationOptionSearch(search: RelationOptionSearch | undefined, query: string) {
+  const generation = useContext(RelationSearchGeneration);
   const [state, setState] = useState<SearchState | null>(null);
   const trimmed = query.trim();
 
@@ -53,6 +60,7 @@ export function useRelationOptionSearch(search: RelationOptionSearch | undefined
           (results) => {
             if (controller.signal.aborted) return;
             setState({
+              generation,
               query: trimmed,
               options: results.options,
               truncated: results.truncated,
@@ -61,7 +69,13 @@ export function useRelationOptionSearch(search: RelationOptionSearch | undefined
           },
           () => {
             if (controller.signal.aborted) return;
-            setState({ query: trimmed, options: EMPTY_OPTIONS, truncated: false, failed: true });
+            setState({
+              generation,
+              query: trimmed,
+              options: EMPTY_OPTIONS,
+              truncated: false,
+              failed: true,
+            });
           },
         );
       },
@@ -71,9 +85,9 @@ export function useRelationOptionSearch(search: RelationOptionSearch | undefined
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [search, trimmed]);
+  }, [search, trimmed, generation]);
 
-  const current = state?.query === trimmed ? state : null;
+  const current = state?.query === trimmed && state.generation === generation ? state : null;
   return {
     options: current?.options ?? EMPTY_OPTIONS,
     // Searching for this query, and nothing to show for it yet.

@@ -367,4 +367,9 @@ it("distinguishes duplicate titles with identifying fields, omits denied fields,
   fireEvent.click(await within(panel).findByRole("button", { name: "Load more" }));
   await within(panel).findByRole("option", { name: "Extra 099" });
   expect(panel).not.toHaveTextContent("Specialist");
+  const search = within(panel).getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "Extra 09" } });
+  await stageAs(client.session, [change(1, "f_client", text("Another client"))]);
+  await waitFor(() => expect(panel).toHaveTextContent("Another client"));
+  expect(within(panel).getByRole("searchbox")).toHaveValue("Extra 09");
 });
