@@ -43,6 +43,84 @@ Reserved field IDs (cannot be used as a declared field `id`): `id`, `record_id`,
 `untombstones_record`, `custom_fields`, `metadata`, `many_relations`,
 `provenance`.
 
+## Project access and same-name tasks
+
+Use one membership list for a project and its tasks. In this standalone
+example, a member can read a project by its own `$id` and read or create
+tasks through their required `project` relation. Each model needs its own
+grant. Keep your existing app and customer IDs when adapting the example.
+
+```cue
+package schema
+
+manifest: #AppManifest & {
+	app_id: "projects"
+	customer_id: "projects"
+	version: "v1"
+	label: "Projects"
+	models: [{
+		id: "project", kind: "entity", label: "Project"
+		fields: [{id: "name", label: "Name", type: "text", required: true}]
+	}, {
+		id: "project_member", kind: "entity", label: "Project member"
+		fields: [
+			{id: "project", label: "Project", type: "relation", target_model: "project", required: true},
+			{id: "user_id", label: "Actor ID", type: "text", required: true},
+		]
+	}, {
+		id: "task", kind: "entity", label: "Task"
+		display_field_id: "title"
+		identifying_fields: ["code"]
+		fields: [
+			{id: "title", label: "Title", type: "text", required: true},
+			{id: "code", label: "Code", type: "text"},
+			{id: "project", label: "Project", type: "relation", target_model: "project", required: true},
+		]
+	}]
+	authorization: {
+		roles: [{id: "member", label: "Member"}, {id: "manager", label: "Manager"}]
+		grants: [{
+			role: "manager", model: "project", operations: ["read", "create"]
+			read_fields: ["$id", "name"], write_fields: ["name"]
+			record: {kind: "all"}
+		}, {
+			role: "manager", model: "project_member", operations: ["read", "create", "delete"]
+			read_fields: ["$id", "$version", "project", "user_id"], write_fields: ["project", "user_id"]
+			record: {kind: "all"}
+		}, {
+			role: "member", model: "project", operations: ["read"]
+			read_fields: ["$id", "name"]
+			record: {kind: "member_of", field: "$id", membership_model: "project_member", membership_field: "project", actor_field: "user_id"}
+		}, {
+			role: "member", model: "task", operations: ["read", "create"]
+			read_fields: ["$id", "title", "code", "project"], write_fields: ["title", "code", "project"]
+			record: {kind: "member_of", field: "project", membership_model: "project_member", membership_field: "project", actor_field: "user_id"}
+		}]
+	}
+}
+```
+
+- **Create and enroll.** A trusted manager can create a project and its
+  membership together under independent grants. Set `user_id` to the
+  authenticated actor ID. The new member needs the `member` role as well.
+  Membership cannot authorize its own creation or another write in that
+  operation. Publish it before relying on it to create tasks.
+- **Check access.** Both relations must be required and point to the same
+  model. An optional project on an unassigned task cannot serve as the
+  `member_of` field. Use a separate intake model or a designated project
+  if unassigned work needs its own access rules.
+- **Revoke.** Delete the membership and publish the change. Each operation
+  checks published membership on the current **UTC date**, even when
+  viewing history. For access changes effective today, use the UTC date
+  explicitly when the app's day differs. Other grants still apply.
+  `timeless` changes the first start date only and requires a linked
+  project to exist in 1900.
+- **Tell tasks apart.** `identifying_fields` adds context such as
+  `Inspection · T27`. Prefer one or two short scalar fields, such as a
+  text code or an enum. Relations cannot be identifiers. Only permitted
+  values at the selected date appear. Search Canvas pickers by title or
+  readable text code and keep the record ID for selection and writes.
+
 ## A new table with links and a choice list
 
 ```cue

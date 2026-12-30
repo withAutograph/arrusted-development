@@ -7,13 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.4.3] — Prepared for verification, unpublished
+## [0.4.3] — 2026-12-30
 
 ### Upgrading from 0.4.2
+- Run `bunx arrusted skills refresh` for examples of membership grants, identifying fields and form validation.
 - [Check required fields](packages/arrusted/arrusted/README.md#upgrading-from-042-to-043) in existing forms. The browser now enforces native constraints before submit.
 
 ### Added
-- Distinguish records with the same title using ordered `identifying_fields` and permitted values at the selected date.
+- Distinguish records with the same title using ordered `identifying_fields` and permitted values at the selected date. Search by readable text identifiers in Canvas relationship pickers.
 - Step between reporting periods in `AsOfDatePill` and keep shared controls in a responsive `AppWorkspace` header.
 - Group `DataTable` rows under collapsible headings with subtotals. Use AG Grid Enterprise for nested groups and pivots.
 - Choose local search fields, omit selection and compare decimal strings exactly in `OperationalDataTable`. Submit forms from a sheet footer.
