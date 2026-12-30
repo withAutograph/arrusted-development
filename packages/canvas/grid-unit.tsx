@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { Button, cx, RelationSearchGeneration } from "@autograph/components";
+import { Button, cx, gradeSearchMatch, RelationSearchGeneration } from "@autograph/components";
 import { ChevronRight } from "@autograph/icons";
 import type { DataModel, QueryInput, WorkChange } from "@autograph/generated-app-runtime/data";
-import { createLabelIndex, fieldHeader, modelLabel } from "@autograph/work-session-tools/labels";
+import {
+  createLabelIndex,
+  fieldHeader,
+  identifyingFieldsOf,
+  modelLabel,
+} from "@autograph/work-session-tools/labels";
 import type { FieldValue, VisibleRecord } from "@contracts";
 import type {
   CellSelectionChangedEvent,
@@ -174,21 +179,18 @@ const searchLimit = 20;
 /** Matches a picker reads to rank by name: the data client's largest page. */
 const searchScan = 100;
 
-/**
- * A picker's options from `found`, the kernel's first matches in its text
- * order (at most `scan`). All of them (fewer than `scan`): the first `limit`
- * in natural order (L2 before L10). A full scan may stop short of the rest,
- * so it keeps the kernel's order rather than rank a partial set.
- */
-export function pickerPage<T extends { label: string }>(
+/** Rank merged searches by match quality. Break ties by natural label
+ * order for a complete set, or preserve source order for a partial scan. */
+export function pickerPage<T extends { label: string; grade?: number }>(
   found: readonly T[],
   limit: number,
   scan: number,
 ): { options: T[]; truncated: boolean } {
   const complete = found.length < scan;
-  const ordered = complete
-    ? found.toSorted((a, b) => naturalOrder.compare(a.label, b.label))
-    : found;
+  const ordered = found.toSorted(
+    (a, b) =>
+      (a.grade ?? 0) - (b.grade ?? 0) || (complete ? naturalOrder.compare(a.label, b.label) : 0),
+  );
   return { options: ordered.slice(0, limit), truncated: found.length > limit };
 }
 /** Pages a grid loads on its own to reach a row another unit selected. */
@@ -580,6 +582,7 @@ function useRelationOptions(
         targets.flatMap((target) => {
           const title = titleField(target);
           if (title === undefined) return [];
+          const identifiers = identifyingFieldsOf(target).filter((field) => field.type === "text");
           return [
             [
               target.id,
@@ -592,7 +595,21 @@ function useRelationOptions(
                   limit: searchScan,
                 });
                 return pickerPage(
-                  records.map((record) => option(target, record)),
+                  records.map((record) => {
+                    const item = option(target, record);
+                    if (!query.trim() || !identifiers.length) return item;
+                    // Merge the kernel's separate rankings before the 20-option cutoff.
+                    // Prefer a title match on ties, using only readable field values.
+                    const score = (name: string) => {
+                      const value = record[name];
+                      return typeof value === "string" ? (gradeSearchMatch(value, query) ?? 5) : 5;
+                    };
+                    const grade = Math.min(
+                      2 * score(title.name),
+                      ...identifiers.map((field) => 2 * score(field.name) + 1),
+                    );
+                    return { ...item, grade };
+                  }),
                   searchLimit,
                   searchScan,
                 );

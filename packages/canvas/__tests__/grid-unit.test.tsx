@@ -1363,6 +1363,10 @@ describe("grid unit", () => {
       id: personId(i + 1),
       values: { f_person_name: textValue("Alex"), f_role: textValue(`Team-${i + 1}`) },
     }));
+    rows.m_person.push({
+      id: personId(31),
+      values: { f_person_name: textValue("Team"), f_role: textValue("Ale") },
+    });
     const memory = createMemoryCanvasClient({
       definition: {
         ...gridDefinition,
@@ -1392,6 +1396,13 @@ describe("grid unit", () => {
     cell(1, "f_owner")!.closest<HTMLElement>(".ag-root-wrapper")!.style.position = "relative";
     await user.dblClick(cell(1, "f_owner")!);
     const input = await screen.findByPlaceholderText(/Search owner/i);
+    // An exact match on either column must survive 30 weaker hits on the other.
+    for (const term of ["Team", "Ale"]) {
+      await user.type(input, term);
+      await waitFor(() => expect(screen.getAllByRole("option")[0]).toHaveTextContent("Team · Ale"));
+      await user.clear(input);
+      await waitFor(() => expect(screen.queryByText("Team · Ale")).toBeNull());
+    }
     await user.type(input, "Team-27");
     await screen.findByText("Alex · Team-27");
     denied = true;
