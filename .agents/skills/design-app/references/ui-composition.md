@@ -18,7 +18,7 @@ In review, compare the actual imports and controls with the plan.
 
 | Task | Start with |
 | --- | --- |
-| Compare records | `DataTable` for a list, `OperationalDataTable` for a working table. Exclude subtotal rows from footer totals. |
+| Compare records | `DataTable` for a list or a one-level grouped report, `OperationalDataTable` for a working table. |
 | Filter and return later | `FilterToolbar`, `TableControls`, `TableViewManager`. The app supplies saved-view storage. |
 | Work through a queue | `RecordListDetailLayout`, `RecordList`, `RecordDetailPanel`. See the example below. |
 | Navigate relationships | `JumpPalette`, `RelatedRecords`, `RelationNavigatorComposition`, `RelationGraph`. Carry the selected day into related reads. |
@@ -28,9 +28,17 @@ In review, compare the actual imports and controls with the plan.
 | Explain a value | `ExplainedValue` for evidence on demand, `ActivityFeedComposition` for a sequence of changes. |
 | Explore a measure | `KpiCard`, `BreakdownChart`, `CombinedBarLineChart`, `ScatterChart`, `StackedTimelineChart`. Use the same date and filters for the details. |
 
-For nested groups and totals, `GroupedGrid` and `bootstrapAdvancedGrid` come from
-`arrusted/ui/grid-advanced` and require AG Grid Enterprise. Check the app's
-dependencies before choosing this route. Never present one page as the full total.
+For a one-level report, pass detail rows to `DataTable` and set
+`groupBy="category"` or `groupBy={(row) => ({ id: row.categoryId, label: row.categoryName })}`.
+Use `groupAggregates={{ amount: { aggregate: "sum" } }}` for subtotals and
+`footer` for grand totals. Sorting orders rows within each group. Collapsing
+groups keeps subtotals and grand totals based on all supplied detail rows.
+If the app supplies its own subtotal rows, use `isGroupRow` to exclude them
+from aggregates. Never present one page as the full total.
+
+Use `GroupedGrid` for nested groups and more advanced reports. `GroupedGrid`
+and `bootstrapAdvancedGrid` come from `arrusted/ui/grid-advanced` and require
+AG Grid Enterprise.
 
 ## Follow a record
 
