@@ -453,16 +453,15 @@ function useRelationOptions(
           work: { sessionId: input.sessionId! },
           ...(title === undefined ? {} : { orderBy: [{ field: title.name, direction: "asc" }] }),
           limit: pageSize,
-        });
+        }).catch(() => []);
         return [target.id, records.map((record) => option(target, record))] as const;
       }),
-    )
-      .then((entries) => {
-        if (live) setLoaded(Object.fromEntries(entries));
-      })
-      .catch(() => {
-        // Links then label as unknown records; the grid itself still loads.
-      });
+    ).then((entries) => {
+      if (!live) return;
+      // A search pick is provisional. Only fresh reads may supply names after a refresh.
+      setPicked({});
+      setLoaded(Object.fromEntries(entries));
+    });
     return () => {
       live = false;
     };
@@ -516,7 +515,7 @@ function useRelationOptions(
 
   useEffect(() => {
     const missing = JSON.parse(missingKey) as [string, RelationKey][];
-    if (input.sessionId === null || input.asOf === null || missing.length === 0) return;
+    if (input.sessionId === null || input.asOf === null) return;
     const scope = { asOf: input.asOf, work: { sessionId: input.sessionId } };
     let live = true;
     void (async () => {

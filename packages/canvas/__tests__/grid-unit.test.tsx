@@ -1382,32 +1382,28 @@ describe("grid unit", () => {
       rows,
       session: { id: sessionId, title: "Q4 planning", as_of: "2026-10-01" },
     });
-    const firstMount = mount(memory);
+    mount(memory);
     await waitFor(() =>
       expect(cell(1, "f_owner")).toHaveTextContent("Alex Chen · Engineering lead"),
     );
     await waitFor(() =>
       expect(cell(2, "f_owner")).toHaveTextContent("Alex Chen · Product manager"),
     );
-    firstMount.unmount();
-
-    // When `role` is denied on the target model, relation cells fall back to the permitted title.
-    const deniedMemory = createMemoryCanvasClient({
-      definition: identifiedDefinition,
-      rows,
-      session: { id: sessionId, title: "Q4 planning", as_of: "2026-10-01" },
-    });
-    const list = deniedMemory.client.data.list.bind(deniedMemory.client.data);
-    vi.spyOn(deniedMemory.client.data, "list").mockImplementation(async (modelId, query) => {
-      if (modelId === "m_person" && query.select?.includes("role"))
+    // Refresh the mounted grid as access narrows, first by field and then by model.
+    const list = memory.client.data.list.bind(memory.client.data);
+    let denyTarget = false;
+    vi.spyOn(memory.client.data, "list").mockImplementation(async (modelId, query) => {
+      if (modelId === "m_person" && (denyTarget || query.select?.includes("role")))
         throw Object.assign(new Error("restricted"), {
           envelope: { code: "authorization_denied" },
         });
       return list(modelId, query);
     });
-    mount(deniedMemory);
+    await act(() => stageAs(memory.client.session, [change(1, "f_client", textValue("Acme"))]));
     await waitFor(() => expect(cell(1, "f_owner")?.textContent).toMatch(/^Alex Chen$/u));
-    expect(cell(1, "f_owner")).not.toHaveTextContent("Engineering lead");
+    denyTarget = true;
+    await act(() => stageAs(memory.client.session, [change(1, "f_client", textValue("Other"))]));
+    await waitFor(() => expect(cell(1, "f_owner")).not.toHaveTextContent("Alex Chen"));
   });
 });
 
