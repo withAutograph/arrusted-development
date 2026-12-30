@@ -17,7 +17,12 @@ export type SchemaFormFieldSpec = {
   control: "text" | "textarea" | "select" | "checkbox" | "date" | "number";
   value?: SchemaFormValue;
   previousValue?: SchemaFormValue;
+  /** Defaults to the field ID for native form submission. */
+  name?: string;
   required?: boolean;
+  min?: number;
+  max?: number;
+  step?: number | "any";
   placeholder?: string;
   helper?: string;
   error?: string;
@@ -41,6 +46,8 @@ export type SchemaFormSpec = {
 };
 
 export type SchemaFormProps = {
+  /** Lets a submit button outside the form target it with the form attribute. */
+  formId?: string;
   spec: CompositionSpec<"schema_form", SchemaFormSpec>;
   onFieldChange?: (fieldId: string, value: SchemaFormValue) => void;
   onFieldRevert?: (fieldId: string, previousValue: SchemaFormValue) => void;
@@ -73,6 +80,7 @@ export function SchemaFormComposition(props: SchemaFormProps) {
 
   return (
     <form
+      id={props.formId}
       className="flex flex-col gap-[var(--space-4)]"
       onSubmit={(event) => {
         event.preventDefault();
@@ -146,6 +154,8 @@ function SchemaFormField(props: {
       <div className="flex flex-col gap-[var(--space-1)]">
         <div className="flex flex-col gap-[var(--space-1)]">
           <Checkbox
+            name={field.name ?? field.id}
+            required={field.required}
             checked={field.value === true}
             disabled={field.disabled}
             label={field.label}
@@ -252,6 +262,8 @@ function renderControl(
   onFieldChange?: (fieldId: string, value: SchemaFormValue) => void,
 ) {
   const shared = {
+    name: field.name ?? field.id,
+    required: field.required,
     disabled: field.disabled,
     placeholder: field.placeholder,
   };
@@ -267,7 +279,7 @@ function renderControl(
   if (field.control === "select") {
     return (
       <Select
-        disabled={field.disabled}
+        {...shared}
         value={typeof field.value === "string" ? field.value : ""}
         options={[{ value: "", label: field.placeholder ?? "Select..." }, ...(field.options ?? [])]}
         onValueChange={(value) => onFieldChange?.(field.id, value === "" ? null : value)}
@@ -277,6 +289,9 @@ function renderControl(
   return (
     <TextField
       {...shared}
+      min={field.control === "number" ? field.min : undefined}
+      max={field.control === "number" ? field.max : undefined}
+      step={field.control === "number" ? field.step : undefined}
       type={field.control === "number" ? "number" : field.control === "date" ? "date" : "text"}
       value={typeof field.value === "string" || typeof field.value === "number" ? field.value : ""}
       onValueChange={(value) => onFieldChange?.(field.id, coerceSchemaFormValue(field, value))}

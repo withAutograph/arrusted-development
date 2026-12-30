@@ -202,6 +202,7 @@ export function TableControls(props: TableControlsProps) {
           filters={props.filters}
           onFiltersChange={props.onFiltersChange}
           valueOptions={props.valueOptions}
+          valueFormatters={props.valueFormatters}
         />
       </div>
       <div className="flex items-center gap-[var(--space-2)]">

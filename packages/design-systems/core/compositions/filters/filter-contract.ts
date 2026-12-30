@@ -1,3 +1,4 @@
+import { parseDecimal } from "../../../../engines/decimal";
 import {
   assertUniqueValues,
   rejectUnknownKeys,
@@ -8,7 +9,7 @@ import type { DataTableFilter } from "../DataTable";
 export type FilterField = {
   id: string;
   label: string;
-  type: "text" | "number" | "boolean";
+  type: "text" | "number" | "decimal" | "boolean";
   operators?: DataTableFilter["operator"][];
   options?: { value: string; label: string }[];
   /** Lower values appear first. Fields without a priority follow prioritized fields. */
@@ -20,6 +21,8 @@ export type FilterValueOption = {
   label: string;
 };
 
+export type NumericFilterFormatter = (value: number | `${number}`) => string;
+
 type FilterColumn = Pick<FilterField, "id" | "label"> & {
   filterType?: FilterField["type"];
 };
@@ -27,10 +30,12 @@ type FilterColumn = Pick<FilterField, "id" | "label"> & {
 const MAX_FILTERS = 50;
 const MAX_OPTIONS = 500;
 const MAX_FILTER_TEXT_LENGTH = 1_000;
+const PLAIN_DECIMAL = /^[+-]?\d+(?:\.\d+)?$/u;
 
 const DEFAULT_OPERATORS = {
   text: ["contains", "equals", "in"],
   number: ["equals", "greater_than", "less_than", "in"],
+  decimal: ["equals", "greater_than", "less_than", "in"],
   boolean: ["equals", "in"],
 } as const satisfies Record<FilterField["type"], readonly DataTableFilter["operator"][]>;
 
@@ -69,6 +74,16 @@ export function deriveFilterValueOptions(
     ]);
   }
   return Object.fromEntries(entries);
+}
+
+export function parseFilterDecimal(value: unknown) {
+  return isPlainFilterDecimal(value) ? parseDecimal(value) : null;
+}
+
+function isPlainFilterDecimal(value: unknown): value is `${number}` {
+  return (
+    typeof value === "string" && value.length <= MAX_FILTER_TEXT_LENGTH && PLAIN_DECIMAL.test(value)
+  );
 }
 
 export function validateFilterFields(value: unknown): FilterField[] {
@@ -130,7 +145,12 @@ function validateFilterEntry(
     return validateMembershipFilter(object.value, columnId, field, `${path}.value`);
   }
 
-  const fieldType = field ? field.type : inferScalarFieldType(object.value, `${path}.value`);
+  const fieldType =
+    field?.type ??
+    (typeof object.value === "string" &&
+    (object.operator === "greater_than" || object.operator === "less_than")
+      ? "decimal"
+      : inferScalarFieldType(object.value, `${path}.value`));
   const operator = field
     ? validateOperator(object.operator, field, `${path}.operator`)
     : requireCompatibleOperator(object.operator, fieldType, `${path}.operator`);
@@ -200,6 +220,12 @@ function validateScalarValue(
     }
     return value;
   }
+  if (type === "decimal") {
+    if (!isPlainFilterDecimal(value)) {
+      throw new Error(`${path} must be a decimal string`);
+    }
+    return value;
+  }
   if (typeof value !== "boolean") throw new Error(`${path} must be a boolean`);
   return value;
 }
@@ -210,11 +236,15 @@ export function getFilterOperators(field: FilterField): DataTableFilter["operato
   return [...DEFAULT_OPERATORS[field.type]];
 }
 
-export function formatFilterSummary(filter: DataTableFilter, field: FilterField): string {
+export function formatFilterSummary(
+  filter: DataTableFilter,
+  field: FilterField,
+  formatter?: NumericFilterFormatter,
+): string {
   if (filter.operator === "in") {
-    return `${field.label} is ${formatMembershipValues(filter.value, field)}`;
+    return `${field.label} is ${formatMembershipValues(filter.value, field, formatter)}`;
   }
-  const displayValue = formatDisplayValue(filter.value, field);
+  const displayValue = formatFilterValue(filter.value, field, formatter);
   const relation =
     filter.operator === "contains"
       ? "contains"
@@ -318,16 +348,28 @@ function requireCompatibleOperator(
 function formatMembershipValues(
   values: readonly (string | number | boolean)[],
   field: FilterField,
+  formatter?: NumericFilterFormatter,
 ) {
-  const labels = values.map((value) => formatDisplayValue(value, field));
+  const labels = values.map((value) => formatFilterValue(value, field, formatter));
   if (labels.length === 1) return labels[0];
   if (labels.length === 2) return `${labels[0]} or ${labels[1]}`;
   if (labels.length === 3) return `${labels[0]}, ${labels[1]}, or ${labels[2]}`;
   return `${labels[0]}, ${labels[1]}, or ${labels.length - 2} more`;
 }
 
-function formatDisplayValue(value: string | number | boolean, field: FilterField) {
+export function formatFilterValue(
+  value: string | number | boolean,
+  field: FilterField,
+  formatter?: NumericFilterFormatter,
+) {
   if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (
+    formatter &&
+    ((field.type === "number" && typeof value === "number" && Number.isFinite(value)) ||
+      (field.type === "decimal" && isPlainFilterDecimal(value)))
+  ) {
+    return formatter(value);
+  }
   if (typeof value === "string") {
     return field.options?.find((option) => option.value === value)?.label ?? value;
   }
@@ -339,6 +381,7 @@ function matchesFieldType(
   type: FilterField["type"],
 ): value is string | number | boolean {
   if (type === "number") return typeof value === "number" && Number.isFinite(value);
+  if (type === "decimal") return isPlainFilterDecimal(value);
   if (type === "text") {
     return (
       typeof value === "string" && value.trim().length > 0 && value.length <= MAX_FILTER_TEXT_LENGTH
@@ -348,8 +391,8 @@ function matchesFieldType(
 }
 
 function requireFieldType(value: unknown, path: string): FilterField["type"] {
-  if (value !== "text" && value !== "number" && value !== "boolean") {
-    throw new Error(`${path} must be text, number, or boolean`);
+  if (value !== "text" && value !== "number" && value !== "decimal" && value !== "boolean") {
+    throw new Error(`${path} must be text, number, decimal, or boolean`);
   }
   return value;
 }

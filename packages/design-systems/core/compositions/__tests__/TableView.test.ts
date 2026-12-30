@@ -149,6 +149,7 @@ describe("browser table view adapter", () => {
       filters: [
         { columnId: "value", operator: "greater_than" as const, value: 10 },
         { columnId: "value", operator: "less_than" as const, value: 100 },
+        { columnId: "amount", operator: "greater_than" as const, value: "9007199254740992.001" },
       ],
     };
     await createBrowserTableViewAdapter(options).save({ id: "range", name: "Range", state: range });

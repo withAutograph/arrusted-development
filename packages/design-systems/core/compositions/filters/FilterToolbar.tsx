@@ -10,10 +10,12 @@ import { cx, focusRing } from "../../components/utils";
 import type { DataTableFilter } from "../DataTable";
 import {
   formatFilterSummary,
+  formatFilterValue,
   getFilterOperators,
   validateFilterFields,
   validateFiltersForFields,
   type FilterField,
+  type NumericFilterFormatter,
 } from "./filter-contract";
 
 export type FilterToolbarProps = {
@@ -23,6 +25,7 @@ export type FilterToolbarProps = {
   valueOptions?: Readonly<
     Record<string, readonly { value: string | number | boolean; label: string }[]>
   >;
+  valueFormatters?: ReadonlyMap<string, NumericFilterFormatter>;
 };
 
 type EditTarget = { index: number; snapshot: DataTableFilter };
@@ -137,6 +140,7 @@ export function FilterToolbar(props: FilterToolbarProps) {
     <FilterPanel
       fields={orderedFields}
       valueOptions={props.valueOptions}
+      valueFormatters={props.valueFormatters}
       draft={draft}
       editorVersion={editorVersion}
       onFieldSelect={(field) => {
@@ -200,7 +204,7 @@ export function FilterToolbar(props: FilterToolbarProps) {
         .map((filter, index) => {
           const field = validatedFields.find((candidate) => candidate.id === filter.columnId);
           const label = field
-            ? formatFilterSummary(filter, field)
+            ? formatFilterSummary(filter, field, props.valueFormatters?.get(field.id))
             : `${filter.columnId}: stale filter`;
           return (
             <span
@@ -275,6 +279,7 @@ export function FilterToolbar(props: FilterToolbarProps) {
 function FilterPanel(props: {
   fields: readonly FilterField[];
   valueOptions?: FilterToolbarProps["valueOptions"];
+  valueFormatters?: FilterToolbarProps["valueFormatters"];
   draft: DataTableFilter | null;
   editorVersion: number;
   onFieldSelect: (field: FilterField) => void;
@@ -336,6 +341,7 @@ function FilterPanel(props: {
               field={selectedField}
               draft={props.draft}
               options={availableOptions(selectedField, props.valueOptions)}
+              formatter={props.valueFormatters?.get(selectedField.id)}
               valueId={valueId}
               onDraftChange={props.onDraftChange}
             />
@@ -370,6 +376,7 @@ function FilterEditor(props: {
   field: FilterField;
   draft: DataTableFilter;
   options: readonly FilterValueOption[];
+  formatter?: NumericFilterFormatter;
   valueId: string;
   onDraftChange: (filter: DataTableFilter) => void;
 }) {
@@ -423,6 +430,7 @@ function FilterEditor(props: {
           field={props.field}
           draft={props.draft}
           options={props.options}
+          formatter={props.formatter}
           searchId={props.valueId}
           onDraftChange={props.onDraftChange}
         />
@@ -501,6 +509,7 @@ function ConditionEditor(props: {
             size="sm"
             type={props.field.type === "number" ? "number" : "text"}
             step={props.field.type === "number" ? "any" : undefined}
+            inputMode={props.field.type === "decimal" ? "decimal" : undefined}
             value={props.valueText}
             onValueChange={(value) => {
               props.setValueText(value);
@@ -509,7 +518,9 @@ function ConditionEditor(props: {
                   ? value.trim() === ""
                     ? Number.NaN
                     : Number(value)
-                  : value;
+                  : props.field.type === "decimal"
+                    ? value.trim()
+                    : value;
               props.onDraftChange({ ...props.draft, value: nextValue } as DataTableFilter);
             }}
             aria-label={`${props.field.label} value`}
@@ -577,16 +588,26 @@ function FilterValueChecklist(props: {
   field: FilterField;
   draft: DataTableFilter;
   options: readonly FilterValueOption[];
+  formatter?: NumericFilterFormatter;
   searchId: string;
   onDraftChange: (filter: DataTableFilter) => void;
 }) {
   const [search, setSearch] = useState("");
   const selected = Array.isArray(props.draft.value) ? props.draft.value : [];
+  const { formatter, field } = props;
   const options = [
-    ...props.options,
+    ...(formatter
+      ? props.options.map((option) => ({
+          ...option,
+          label: formatFilterValue(option.value, field, formatter),
+        }))
+      : props.options),
     ...selected
       .filter((value) => !props.options.some((option) => Object.is(option.value, value)))
-      .map((value) => ({ value, label: `${displayFilterValue(value)} (unavailable)` })),
+      .map((value) => ({
+        value,
+        label: `${formatFilterValue(value, field, formatter)} (unavailable)`,
+      })),
   ];
   const shown = options.filter((option) =>
     option.label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
@@ -704,11 +725,6 @@ function displayDraftValue(filter: DataTableFilter) {
   if (Array.isArray(filter.value)) return "";
   if (typeof filter.value === "number" && !Number.isFinite(filter.value)) return "";
   return String(filter.value);
-}
-
-function displayFilterValue(value: FilterValue) {
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  return String(value);
 }
 
 function operatorLabel(operator: DataTableFilter["operator"]) {
