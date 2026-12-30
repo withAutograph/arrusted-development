@@ -2,8 +2,11 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { AsOfDatePill } from "../../../components/as-of-date-pill";
 import { AppWorkspace } from "../AppWorkspace";
 import { DashboardWorkspace } from "../DashboardWorkspace";
 import { ListWorkspace, ListWorkspaceComposition } from "../ListWorkspace";
@@ -44,6 +47,9 @@ describe("workspace templates", () => {
       "items-stretch",
       "sm:flex-row",
       "sm:items-end",
+    );
+    expect(screen.getByRole("heading", { name: "Plans" }).closest("header")).not.toHaveClass(
+      "items-end",
     );
     expect(screen.getByText("Loading workspace").closest("section")).toHaveAttribute(
       "aria-busy",
@@ -92,6 +98,73 @@ describe("workspace templates", () => {
       screen.getByRole("link", { name: "Account" }),
     );
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  it("puts app context between the navigation and end slot, and in a sheet on small screens", async () => {
+    // jsdom applies no CSS, so both the inline controls and the summary button are present.
+    const user = userEvent.setup();
+    function App() {
+      const [asOf, setAsOf] = useState("2025-11-10");
+      return (
+        <AppWorkspace
+          title="Holdings"
+          navigation={[{ id: "holdings", label: "Holdings", href: "#holdings", current: true }]}
+          context={
+            <AsOfDatePill
+              value={asOf}
+              onValueChange={setAsOf}
+              today={() => "2025-11-10"}
+              granularity="quarter"
+              stepping
+            />
+          }
+          contextLabel="Reporting context"
+          contextSummary={`2 owners · ${asOf}`}
+          navigationEnd={<button type="button">Account</button>}
+        />
+      );
+    }
+    render(<App />);
+    const group = screen.getByRole("group", { name: "Reporting context" });
+    const chip = screen.getByRole("button", { name: "Reporting context: 2 owners · 2025-11-10" });
+    await user.tab();
+    expect(screen.getByRole("link", { name: "Holdings" })).toHaveFocus();
+    await user.tab();
+    expect(group).toContainElement(document.activeElement as HTMLElement);
+    chip.focus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Account" })).toHaveFocus();
+
+    chip.focus();
+    await user.keyboard("{Enter}");
+    const sheet = screen.getByRole("dialog", { name: "Reporting context" });
+    expect(group).toBeEmptyDOMElement();
+    expect(sheet).toContainElement(screen.getByRole("button", { name: "Previous quarter" }));
+    await user.click(screen.getByRole("button", { name: "Previous quarter" }));
+    expect(chip).toHaveAccessibleName("Reporting context: 2 owners · 2025-09-30");
+
+    // Escape closes the date popover first, then the sheet.
+    await user.click(screen.getByRole("button", { name: "As of: Q3 2025" }));
+    expect(screen.getByRole("dialog", { name: "As of date" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "As of date" })).not.toBeInTheDocument();
+    expect(sheet).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(sheet).not.toBeInTheDocument();
+    expect(chip).toHaveFocus();
+    expect(group).toContainElement(screen.getByRole("button", { name: "As of: Q3 2025" }));
+  });
+
+  it("publishes the measured header height", () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      height: 49,
+    } as DOMRect);
+    const { rerender } = render(<AppWorkspace title="Plans" context={<span>Owners</span>} />);
+    const root = screen.getByRole("main");
+    expect(root.style.getPropertyValue("--app-workspace-header-height")).toBe("49px");
+    rerender(<AppWorkspace title="Plans" />);
+    expect(root.style.getPropertyValue("--app-workspace-header-height")).toBe("0px");
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
   });
 
   it("emits controlled review queue selection", () => {

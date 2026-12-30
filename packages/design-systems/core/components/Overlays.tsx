@@ -323,6 +323,8 @@ export type PopoverProps = {
   open?: boolean;
   /** Enables dismissal requests on Escape and pointerdown outside the popover. */
   onOpenChange?: (open: boolean) => void;
+  /** The trigger edge the panel lines up with. Use "end" near the right edge. */
+  align?: "start" | "end";
   className?: string;
 };
 
@@ -335,7 +337,7 @@ function containsPopupTarget(panel: HTMLElement, target: Node): boolean {
 }
 
 export function Popover(props: PopoverProps) {
-  const { trigger, children, open, onOpenChange, className } = props;
+  const { trigger, children, open, onOpenChange, align = "start", className } = props;
   const rootRef = useRef<HTMLSpanElement>(null);
   const panelRef = useRef<HTMLSpanElement>(null);
 
@@ -372,9 +374,10 @@ export function Popover(props: PopoverProps) {
       {open ? (
         <span
           ref={panelRef}
-          data-origin="top-left"
+          data-origin={align === "end" ? "top-right" : "top-left"}
           className={cx(
-            "ds-popover-enter absolute left-0 top-full z-[var(--z-popover)] mt-[var(--space-2)] min-w-[var(--size-popover-min-width)] rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] p-[var(--space-2)] shadow-[var(--shadow-raised)]",
+            align === "end" ? "right-0" : "left-0",
+            "ds-popover-enter absolute top-full z-[var(--z-popover)] mt-[var(--space-2)] min-w-[var(--size-popover-min-width)] rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] p-[var(--space-2)] shadow-[var(--shadow-raised)]",
             className,
           )}
         >
@@ -737,10 +740,15 @@ function LazyExplanation({ load }: { load: () => Promise<ReactNode> }) {
   );
 }
 
-export function DropdownMenu(props: { trigger: ReactNode; items: MenuItem[]; open?: boolean }) {
-  const { trigger, items, open } = props;
+export function DropdownMenu(props: {
+  trigger: ReactNode;
+  items: MenuItem[];
+  open?: boolean;
+  align?: PopoverProps["align"];
+}) {
+  const { trigger, items, open, align } = props;
   return (
-    <Popover trigger={trigger} open={open}>
+    <Popover trigger={trigger} open={open} align={align}>
       <div className="flex flex-col gap-[var(--space-1)]">
         {items.map((item) => (
           <button

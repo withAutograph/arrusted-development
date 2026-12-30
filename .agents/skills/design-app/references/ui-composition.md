@@ -118,3 +118,38 @@ and details derived from the same data so a simulated change updates both.
 In a prototype, keep rows in `features/<section>/sample-data.ts` and writes in
 memory. Label consequential actions as simulated. Connect real reads and
 writes through `add-section` after the builder says to implement the workflow.
+
+## Set the reporting context
+
+Put scope that applies to every page, such as the as-of date and owners, in
+`AppWorkspace`'s `context`. Keep the values in the app and supply a short
+`contextSummary` for the small-screen button that opens the same controls in a
+sheet. Controls used by one page stay in that page's `actions`.
+
+```tsx
+<AppWorkspace
+  title="Holdings"
+  navigation={navigation}
+  context={
+    <AsOfDatePill
+      value={asOf}
+      onValueChange={setAsOf}
+      today={today}
+      granularity={granularity}
+      onGranularityChange={setGranularity}
+      stepping
+    />
+  }
+  contextSummary={periodLabel(asOf, granularity)}
+/>
+```
+
+Stepping stops at `today()` unless you set `allowFuture`. The calendar follows
+only `minDate` and `maxDate`. Set `fiscalYearEndMonth` (1 to 12) for a fiscal
+year that ends in another month. Use `periodEnd`, `stepPeriod` and `periodLabel`
+with the same options for a chart scrubber.
+
+`AppWorkspace` sets `--app-workspace-header-height` to its header's measured
+height. The header scrolls with the page by default. If the app makes it
+sticky, place page toolbars with `top: var(--app-workspace-header-height)`.
+Give a `Popover` or `DropdownMenu` near the right edge `align="end"`.
