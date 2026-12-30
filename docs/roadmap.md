@@ -6,7 +6,10 @@
 
 ---
 
-## Current State (`0.4.2` Published)
+## Current State (`0.4.2` Published, `0.4.3` In Repository)
+
+The [0.4.3 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-042-to-043)
+cover native form validation and the refreshed app guides.
 
 See the [0.4.2 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-041-to-042)
 before testing on a copy of an existing app.
