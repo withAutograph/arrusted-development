@@ -33,6 +33,7 @@ import { useEditableRowVersionGridPreview } from "@modules/editable-grid/useEdit
 
 import { failureMessage, type CanvasClient, type CanvasRecord } from "./client";
 import { formatMoney, formatNumber } from "./money";
+import { listLabelRecords } from "./record-names";
 import {
   creationMarkField,
   draftMark,
@@ -447,7 +448,7 @@ function useRelationOptions(
     void Promise.all(
       targets.map(async (target) => {
         const title = titleField(target);
-        const records = await client.data.list(target.id, {
+        const records = await listLabelRecords(client, target, {
           asOf: input.asOf!,
           work: { sessionId: input.sessionId! },
           ...(title === undefined ? {} : { orderBy: [{ field: title.name, direction: "asc" }] }),
@@ -527,9 +528,11 @@ function useRelationOptions(
             const target = targets.find((item) => item.id === targetId);
             if (target === undefined) return;
             // A link that cannot be read stays an unknown record.
-            const [record] = await client.data
-              .list(target.id, { ...scope, where: [relationKeyFilter(key)], limit: 1 })
-              .catch(() => []);
+            const [record] = await listLabelRecords(client, target, {
+              ...scope,
+              where: [relationKeyFilter(key)],
+              limit: 1,
+            }).catch(() => []);
             if (record !== undefined) (found[target.id] ??= []).push(option(target, record));
           }),
         );
@@ -584,7 +587,7 @@ function useRelationOptions(
               async (query: string) => {
                 const { sessionId, asOf } = sessionRef.current;
                 if (sessionId === null || asOf === null) return { options: [], truncated: false };
-                const records = await client.data.list(target.id, {
+                const records = await listLabelRecords(client, target, {
                   asOf,
                   work: { sessionId },
                   // An empty query (the picker opening) lists the first options.

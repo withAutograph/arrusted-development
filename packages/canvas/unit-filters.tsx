@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { DataField } from "@autograph/generated-app-runtime/data";
 import { Button, SearchableListbox, type ButtonSize } from "@autograph/components";
 import { ChevronDown } from "@autograph/icons";
-import { createLabelIndex, fieldHeader } from "@autograph/work-session-tools/labels";
+import { createLabelIndex, fieldHeader, modelLabel } from "@autograph/work-session-tools/labels";
 import { chartFilterLimit, type ChartFilter } from "@autograph/work-session-tools/layout";
 
 import { distinctLabels, resolveChartSpec } from "./chart-spec";
 import type { CanvasClient } from "./client";
-import { naturalOrder, titleField } from "./record-values";
+import { listLabelRecords } from "./record-names";
+import { labelSelection, naturalOrder, recordDisplayParts } from "./record-values";
 import type { UnitSession } from "./use-canvas-session";
 
 export type PickerOption = {
@@ -175,20 +176,20 @@ function useRelationOptions(
       // Each target on its own: one unreadable lookup leaves the others' pickers.
       (JSON.parse(targetsKey) as string[]).map(async (target) => {
         const model = labels.modelById(target);
-        const title = titleField(model);
-        if (model === undefined || title === undefined) return [target, []] as const;
+        if (model === undefined || labelSelection(model).length <= 1) return [target, []] as const;
         try {
-          const records = await client.data.list(model.id, {
+          const records = await listLabelRecords(client, model, {
             asOf,
             work: { sessionId },
-            select: ["id", title.name],
             limit: filterOptionLimit,
           });
           const named = records
             .flatMap((record) => {
-              const name = record[title.name];
-              return typeof name === "string" && name.trim() !== ""
-                ? [{ value: record.id, label: name }]
+              const parts = recordDisplayParts(model, record, {
+                fallback: `Untitled ${modelLabel(model)}`,
+              });
+              return parts.hasTitle || parts.context.length > 0
+                ? [{ value: record.id, label: parts.label }]
                 : [];
             })
             .toSorted((a, b) => naturalOrder.compare(a.label, b.label));

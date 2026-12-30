@@ -138,6 +138,8 @@ pub struct ModelManifest {
     #[serde(default)]
     pub display_field_id: Option<String>,
     #[serde(default)]
+    pub identifying_fields: Vec<String>,
+    #[serde(default)]
     pub origin: SchemaElementOrigin,
     #[serde(default)]
     pub management: SchemaManagementPolicy,
@@ -410,6 +412,8 @@ pub struct ModelMetadata {
     pub notes: Option<String>,
     #[serde(default)]
     pub field_groups: Vec<FieldGroupManifest>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identifying_fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -809,19 +813,84 @@ fn normalize_manifest(manifest: &mut AppManifest) -> Result<(), CompileError> {
             ));
         }
         let mut field_ids = BTreeSet::new();
+        let mut declared_fields = BTreeMap::new();
         for field in &model.fields {
             let normalized = compiler_identifier(
                 &format!("models.{}.fields.{}.id", model.id, field.id),
                 &field.id,
             )?;
-            if !field_ids.insert(normalized) {
+            if !field_ids.insert(normalized.clone()) {
                 return Err(CompileError::new(
                     "duplicate_field_id",
                     format!("models.{}.fields.{}", model.id, field.id),
                     format!("field `{}` is declared more than once", field.id),
                 ));
             }
+            declared_fields.insert(normalized, field);
         }
+
+        let effective_display = model
+            .display_field_id
+            .as_deref()
+            .or((model.kind == ManifestModelKind::Lookup).then_some("name"))
+            .and_then(|field_id| normalize_identifier(field_id).ok());
+        let mut seen_identifying = BTreeSet::new();
+        let mut resolved_identifying = Vec::with_capacity(model.identifying_fields.len());
+        for field_id in &model.identifying_fields {
+            let path = format!("models.{}.identifying_fields.{field_id}", model.id);
+            let normalized = compiler_identifier(&path, field_id)?;
+            if !seen_identifying.insert(normalized.clone()) {
+                return Err(CompileError::new(
+                    "duplicate_identifying_field",
+                    path,
+                    format!("identifying field `{field_id}` is declared more than once"),
+                ));
+            }
+            let Some(field) = declared_fields.get(&normalized) else {
+                return Err(CompileError::new(
+                    "unknown_identifying_field",
+                    path,
+                    format!("identifying_fields references unknown declared field `{field_id}`"),
+                ));
+            };
+            if field.lifecycle != SchemaElementLifecycle::Active {
+                return Err(CompileError::new(
+                    "retired_identifying_field",
+                    path,
+                    format!("identifying field `{field_id}` must be active"),
+                ));
+            }
+            if effective_display.as_deref() == Some(normalized.as_str()) {
+                return Err(CompileError::new(
+                    "identifying_field_matches_display_field",
+                    path,
+                    format!(
+                        "identifying field `{field_id}` duplicates the model's display_field_id"
+                    ),
+                ));
+            }
+            if !matches!(
+                field.field_type,
+                ManifestFieldType::Text
+                    | ManifestFieldType::Number
+                    | ManifestFieldType::Bool
+                    | ManifestFieldType::Date
+                    | ManifestFieldType::Datetime
+                    | ManifestFieldType::Enum
+                    | ManifestFieldType::IsoCountry
+                    | ManifestFieldType::IsoCurrency
+            ) {
+                return Err(CompileError::new(
+                    "unsupported_identifying_field_type",
+                    path,
+                    format!(
+                        "identifying field `{field_id}` must be a single-value scalar or enum field"
+                    ),
+                ));
+            }
+            resolved_identifying.push(field.id.clone());
+        }
+        model.identifying_fields = resolved_identifying;
 
         let mut group_ids = BTreeSet::new();
         let mut grouped_field_ids = BTreeSet::new();
@@ -3607,6 +3676,7 @@ fn compile_extras(
             aliases: model.aliases,
             notes: model.notes,
             field_groups: model.field_groups,
+            identifying_fields: model.identifying_fields,
         });
         for field in model.fields {
             field_metadata.push(FieldMetadata {

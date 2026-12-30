@@ -3,11 +3,19 @@ import type { DataField, WorkChange } from "@autograph/generated-app-runtime/dat
 import {
   createLabelIndex,
   displayWire,
+  modelLabel,
   type LabelIndex,
 } from "@autograph/work-session-tools/labels";
 import type { CanvasClient } from "./client";
 import { formatMoney } from "./money";
-import { relationKey, relationKeyFilter, titleField, type RelationKey } from "./record-values";
+import { listLabelRecords } from "./record-names";
+import {
+  labelSelection,
+  recordDisplayParts,
+  relationKey,
+  relationKeyFilter,
+  type RelationKey,
+} from "./record-values";
 
 type FieldValue = NonNullable<WorkChange["value"]>;
 /** A record by model and key: an entry's own record id, or a relation's key as stored. */
@@ -78,18 +86,18 @@ export function useRecordNames(
     let live = true;
     void Promise.all(
       missing.map(async (ref): Promise<[string, string | null]> => {
-        const field = titleField(labels.modelById(ref.model_id));
-        if (field === undefined) return [refKey(ref), null];
+        const model = labels.modelById(ref.model_id);
+        if (model === undefined || labelSelection(model).length <= 1) return [refKey(ref), null];
         try {
-          const [record] = await client.data.list(ref.model_id, {
+          const [record] = await listLabelRecords(client, model, {
             asOf,
-            select: ["id", field.name],
             work: { sessionId },
             where: [relationKeyFilter(ref.key)],
             limit: 1,
           });
-          const value = record?.[field.name];
-          return [refKey(ref), typeof value === "string" && value.trim() !== "" ? value : null];
+          if (record === undefined) return [refKey(ref), null];
+          const parts = recordDisplayParts(model, record, { fallback: modelLabel(model) });
+          return [refKey(ref), parts.hasTitle || parts.context.length > 0 ? parts.label : null];
         } catch {
           return [refKey(ref), null];
         }

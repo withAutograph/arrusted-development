@@ -8,6 +8,7 @@
     "./server": "./server.ts",
     "./calendar": "./calendar.ts",
     "./data": "./data.ts",
+    "./record-labels": "./record-labels.ts",
     "./work-sessions": "./work-sessions.ts",
     "./source": "./source.ts",
     "./release-verification": "./release-verification.ts",

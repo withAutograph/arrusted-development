@@ -112,6 +112,9 @@ package schema
 	// unique across live mainline rows; single fields use is_unique.
 	unique_together?: [...[...#NonEmptyString]]
 	display_field_id?: #NonEmptyString
+	// Optional ordered declared field IDs shown beside a record's title to
+	// distinguish equal titles (display-only; IDs remain authoritative).
+	identifying_fields?: [...#NonEmptyString]
 	extensions: *{} | #EntityExtensionCapabilities
 })
 

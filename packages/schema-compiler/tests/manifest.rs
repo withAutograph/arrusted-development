@@ -1140,3 +1140,124 @@ fn seed_validation_normalizes_uuids_and_allows_record_key_follow_up_writes() {
         "seed_change_sets.seed_company_update_and_employee.writes[0].new_record_id"
     );
 }
+
+#[test]
+fn identifying_fields_compile_to_ordered_model_metadata_and_reject_invalid_declarations() {
+    let base = serde_json::json!({
+        "app_id": "identifying_fixture",
+        "customer_id": "base",
+        "version": "v1",
+        "models": [
+            {
+                "id": "department",
+                "kind": "lookup",
+                "label": "Department",
+                "fields": [
+                    {"id": "name", "label": "Name", "type": "text", "required": true},
+                    {"id": "code", "label": "Code", "type": "text"}
+                ],
+                "identifying_fields": []
+            },
+            {
+                "id": "employee",
+                "kind": "entity",
+                "label": "Employee",
+                "display_field_id": "name",
+                "identifying_fields": ["Work-Email", "status"],
+                "fields": [
+                    {"id": "name", "label": "Name", "type": "text", "required": true},
+                    {"id": "work_email", "label": "Work email", "type": "text"},
+                    {"id": "status", "label": "Status", "type": "enum", "option_set": [
+                        {"id": "active", "label": "Active"}
+                    ]},
+                    {"id": "department", "label": "Department", "type": "relation", "target_model": "department"},
+                    {"id": "tags", "label": "Tags", "type": "text_list"},
+                    {"id": "aliases", "label": "Aliases", "type": "known_aliases"},
+                    {"id": "meta", "label": "Meta", "type": "json"},
+                    {"id": "legacy_code", "label": "Legacy code", "type": "text", "lifecycle": "retired"}
+                ],
+                "many_relations": [
+                    {"id": "teams", "label": "Teams", "target_model": "department"}
+                ],
+                "derived_fields": [
+                    {"id": "summary", "label": "Summary", "type": "text", "expression": {"type": "field", "field": "name"}}
+                ]
+            }
+        ]
+    });
+
+    let compiled = compile_manifest_json(&base.to_string()).unwrap();
+    assert!(compiled.extras.model_metadata[0]
+        .identifying_fields
+        .is_empty());
+    assert_eq!(
+        compiled.extras.model_metadata[1].identifying_fields,
+        vec!["work_email", "status"]
+    );
+
+    let cases: &[(&str, serde_json::Value, &str)] = &[
+        (
+            "unknown field",
+            serde_json::json!(["missing"]),
+            "unknown_identifying_field",
+        ),
+        (
+            "derived field",
+            serde_json::json!(["summary"]),
+            "unknown_identifying_field",
+        ),
+        (
+            "many relation",
+            serde_json::json!(["teams"]),
+            "unknown_identifying_field",
+        ),
+        (
+            "duplicate after normalization",
+            serde_json::json!(["status", "Status"]),
+            "duplicate_identifying_field",
+        ),
+        (
+            "retired field",
+            serde_json::json!(["legacy_code"]),
+            "retired_identifying_field",
+        ),
+        (
+            "duplicates display_field_id",
+            serde_json::json!(["name"]),
+            "identifying_field_matches_display_field",
+        ),
+        (
+            "relation type",
+            serde_json::json!(["department"]),
+            "unsupported_identifying_field_type",
+        ),
+        (
+            "text_list type",
+            serde_json::json!(["tags"]),
+            "unsupported_identifying_field_type",
+        ),
+        (
+            "known_aliases type",
+            serde_json::json!(["aliases"]),
+            "unsupported_identifying_field_type",
+        ),
+        (
+            "json type",
+            serde_json::json!(["meta"]),
+            "unsupported_identifying_field_type",
+        ),
+    ];
+
+    for (label, value, expected_code) in cases {
+        let mut invalid = base.clone();
+        invalid["models"][1]["identifying_fields"] = value.clone();
+        let error = compile_manifest_json(&invalid.to_string())
+            .expect_err(&format!("expected {label} to fail"));
+        assert_eq!(error.code, *expected_code, "case: {label}");
+    }
+
+    let mut lookup_dup = base.clone();
+    lookup_dup["models"][0]["identifying_fields"] = serde_json::json!(["name"]);
+    let error = compile_manifest_json(&lookup_dup.to_string()).unwrap_err();
+    assert_eq!(error.code, "identifying_field_matches_display_field");
+}

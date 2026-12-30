@@ -131,24 +131,16 @@ export function mainModelOrder(definition: Pick<DataDefinition, "models">): Data
   });
 }
 
-/**
- * A model's title column, by which people name its records: its display
- * field, else its first text column that is not unique, else its first.
- */
-export function titleFieldOf(model: DataModel | undefined): DataField | undefined {
-  if (model === undefined) return undefined;
-  const display = model.display_field_id;
-  const text = model.fields.filter(
-    (field) => field.type === "text" && field.lifecycle !== "retired" && !field.aliasOf,
-  );
-  return (
-    (typeof display === "string"
-      ? model.fields.find((field) => field.id === display)
-      : undefined) ??
-    text.find((field) => field.is_unique !== true) ??
-    text[0]
-  );
-}
+export {
+  formatRecordLabel,
+  identifyingContext,
+  identifyingFieldsOf,
+  labelFieldsOf,
+  labelSelection,
+  recordDisplayParts,
+  titleFieldOf,
+  readLabelRows,
+} from "@autograph/generated-app-runtime/record-labels";
 
 /** The wire type a column's values carry. */
 const wireType = (field: DataField): string =>

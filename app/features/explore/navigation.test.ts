@@ -123,3 +123,59 @@ test("history groups fields and distinguishes a hidden value, deletion and resto
     await recordEvents(definition, fakeContext(() => denied).context, model, recordId),
   ).toBeNull();
 });
+
+test("linkedRecords distinguishes duplicate titles, omits denied identifying fields, and keeps historical labels", async () => {
+  const identifiedModel = {
+    ...model,
+    display_field_id: "owner",
+    identifying_fields: ["score", "stage"],
+  };
+  const schema = { ...definition, models: [identifiedModel] };
+  const keys = [recordId, otherRecordId].map((value) => ({ type: "record_id", value }));
+
+  // Duplicate titles distinguished by ordered identifying fields.
+  const duplicateContext = fakeContext(({ input }) => [
+    {
+      record_id: recordId,
+      values: {
+        owner: { type: "text", value: "Alex Chen" },
+        score: { type: "number", value: input.as_of === day ? "10" : "99" },
+        stage: { type: "enum", value: input.as_of === day ? "draft" : "done" },
+      },
+    },
+    {
+      record_id: otherRecordId,
+      values: {
+        owner: { type: "text", value: "Alex Chen" },
+        score: { type: "number", value: "20" },
+        stage: { type: "enum", value: "done" },
+      },
+    },
+  ]);
+  expect(await linkedRecords(schema, duplicateContext.context, relation, keys, day)).toEqual([
+    { model: model.id, id: recordId, label: "Alex Chen · 10 · Draft" },
+    { model: model.id, id: otherRecordId, label: "Alex Chen · 20 · Done" },
+  ]);
+  expect(duplicateContext.calls.every((entry) => entry.input.as_of === day)).toBe(true);
+
+  // Denied identifying field (`score`) is omitted cleanly without failing or changing date.
+  const partialContext = fakeContext(({ input }) => {
+    const selected = input.select as string[];
+    if (selected.includes("score")) return denied;
+    return [
+      {
+        record_id: recordId,
+        values: {
+          ...(selected.includes("owner") ? { owner: { type: "text", value: "Alex Chen" } } : {}),
+          ...(selected.includes("stage")
+            ? { stage: { type: "enum", value: input.as_of === day ? "draft" : "done" } }
+            : {}),
+        },
+      },
+    ];
+  });
+  expect(await linkedRecords(schema, partialContext.context, relation, keys[0], day)).toEqual([
+    { model: model.id, id: recordId, label: "Alex Chen · Draft" },
+  ]);
+  expect(partialContext.calls.every((entry) => entry.input.as_of === day)).toBe(true);
+});

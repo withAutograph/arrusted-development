@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import type { CanvasClient } from "../client";
 import { createMemoryCanvasClient } from "../memory-client";
+import { readRecordNames, recordNameKey } from "../record-names";
 import { RecordDrawer, RecordPanel } from "../record-panel";
 import {
   change,
@@ -230,4 +231,119 @@ it("restores a replaced link even while its title read is pending", async () => 
     names.resolve();
   }
   await within(panel).findByText("Priya Natarajan");
+});
+
+it("distinguishes duplicate titles with identifying fields, omits denied fields, and preserves historical labels", async () => {
+  const reviewers = {
+    id: "f_reviewers",
+    name: "reviewers",
+    label: "Reviewers",
+    type: "relation_list",
+    target_model: person.id,
+    required: false,
+    readOnly: true,
+  } as const;
+  const location = {
+    id: "f_location",
+    name: "location",
+    label: "Location",
+    type: "text",
+    required: false,
+    readOnly: false,
+  } as const;
+  const identifiedPerson = {
+    ...person,
+    display_field_id: "f_person_name",
+    identifying_fields: ["f_role", "f_location"],
+    fields: [...person.fields, location],
+  };
+  const identifiedProject = {
+    ...project,
+    display_field_id: "f_name",
+    identifying_fields: ["f_client"],
+    fields: [...project.fields, reviewers],
+  };
+  const rows = gridRows(1);
+  const firstProject = rows[project.id]![0]!;
+  const { client } = createMemoryCanvasClient({
+    definition: {
+      ...gridDefinition,
+      models: [identifiedProject, identifiedPerson],
+    },
+    rows: {
+      [project.id]: [
+        {
+          ...firstProject,
+          values: {
+            ...firstProject.values,
+            f_owner: link(personId(1)),
+            [reviewers.id]: {
+              type: "relation_list",
+              value: [key(personId(1)), key(personId(2))],
+            },
+          },
+        },
+      ],
+      [person.id]: [
+        {
+          id: personId(1),
+          values: {
+            f_person_name: text("Alex Chen"),
+            f_role: text("Engineering lead"),
+            f_location: text("US"),
+          },
+        },
+        {
+          id: personId(2),
+          values: {
+            f_person_name: text("Alex Chen"),
+            f_role: text("Product manager"),
+            f_location: text("UK"),
+          },
+        },
+      ],
+    },
+    session: { id: sessionId, title: "Q4 planning", as_of: asOf },
+  });
+
+  // Panel heading and linked chips distinguish both equal titles.
+  const panel = await mount(client);
+  await within(panel).findByRole("heading", { name: "Billing migration · Northwind" });
+  await waitFor(() =>
+    expect(
+      Array.from(panel.querySelectorAll("[data-relation-chip]"), (chip) => chip.textContent),
+    ).toEqual(["Alex Chen · Engineering lead · US", "Alex Chen · Product manager · UK"]),
+  );
+
+  // Denied identifying field (`role`) is omitted cleanly without failing or exposing its value,
+  // while historical `asOf` reads never fall back to current values.
+  const historicalDate = "2025-04-01";
+  const list = client.data.list.bind(client.data);
+  const spy = vi.spyOn(client.data, "list").mockImplementation(async (modelId, query) => {
+    if (modelId === person.id && query.select?.includes("role"))
+      throw new Error("authorization_denied");
+    const items = await list(modelId, query);
+    if (modelId === person.id && query.asOf === historicalDate) {
+      return items.map((item) =>
+        Object.hasOwn(item, "location") ? { ...item, location: "CA" } : item,
+      );
+    }
+    return items;
+  });
+  const historicalNames = await readRecordNames(
+    client,
+    { asOf: historicalDate, work: { sessionId } },
+    [
+      [person.id, key(personId(1))],
+      [person.id, key(personId(2))],
+    ],
+  );
+  expect(historicalNames.get(recordNameKey(person.id, key(personId(1))))).toBe("Alex Chen · CA");
+  expect(historicalNames.get(recordNameKey(person.id, key(personId(2))))).toBe("Alex Chen · CA");
+  expect([...historicalNames.values()].join(" ")).not.toContain("Engineering lead");
+  expect(
+    spy.mock.calls
+      .filter(([modelId]) => modelId === person.id)
+      .every(([, query]) => query.asOf === historicalDate),
+  ).toBe(true);
 });

@@ -50,6 +50,11 @@ their manifest paths and source locations with the authored type or operand
 errors when CUE provides them. Compiler errors from kernel validation report
 every issue returned by the validator.
 
+Declare `identifying_fields` in display order to distinguish records with the
+same title. Use active text, number, boolean, date, datetime, enum, country or
+currency fields. Leave out the display field. Labels use only permitted values
+at the selected date. Matching still uses record IDs.
+
 The 0.3 migrator recognizes the 0.2.1 ledger `public.autograph_applied_schema`.
 It takes a restore point before renaming the ledger to `public.kernel_applied_schema`
 and updating the Auth markers and membership objects in the installation transaction.

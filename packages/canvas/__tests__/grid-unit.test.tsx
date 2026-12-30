@@ -1356,6 +1356,57 @@ describe("grid unit", () => {
       field_id: "f_budget",
     });
   });
+
+  it("distinguishes duplicate relation targets in grid cells and pickers while degrading cleanly on denied identifying fields", async () => {
+    const identifiedDefinition = {
+      ...gridDefinition,
+      models: gridDefinition.models.map((model) =>
+        model.id === "m_person"
+          ? { ...model, display_field_id: "f_person_name", identifying_fields: ["f_role"] }
+          : model,
+      ),
+    };
+    const rows = gridRows(2);
+    rows.m_person = [
+      {
+        id: personId(1),
+        values: { f_person_name: textValue("Alex Chen"), f_role: textValue("Engineering lead") },
+      },
+      {
+        id: personId(2),
+        values: { f_person_name: textValue("Alex Chen"), f_role: textValue("Product manager") },
+      },
+    ];
+    const memory = createMemoryCanvasClient({
+      definition: identifiedDefinition,
+      rows,
+      session: { id: sessionId, title: "Q4 planning", as_of: "2026-10-01" },
+    });
+    const firstMount = mount(memory);
+    await waitFor(() =>
+      expect(cell(1, "f_owner")).toHaveTextContent("Alex Chen · Engineering lead"),
+    );
+    await waitFor(() =>
+      expect(cell(2, "f_owner")).toHaveTextContent("Alex Chen · Product manager"),
+    );
+    firstMount.unmount();
+
+    // When `role` is denied on the target model, relation cells fall back to the permitted title.
+    const deniedMemory = createMemoryCanvasClient({
+      definition: identifiedDefinition,
+      rows,
+      session: { id: sessionId, title: "Q4 planning", as_of: "2026-10-01" },
+    });
+    const list = deniedMemory.client.data.list.bind(deniedMemory.client.data);
+    vi.spyOn(deniedMemory.client.data, "list").mockImplementation(async (modelId, query) => {
+      if (modelId === "m_person" && query.select?.includes("role"))
+        throw new Error("authorization_denied");
+      return list(modelId, query);
+    });
+    mount(deniedMemory);
+    await waitFor(() => expect(cell(1, "f_owner")?.textContent).toMatch(/^Alex Chen$/u));
+    expect(cell(1, "f_owner")).not.toHaveTextContent("Engineering lead");
+  });
 });
 
 describe("titleField", () => {

@@ -1484,4 +1484,89 @@ describe("Draft threads in the author's Comments pane", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(forSession.mock.calls.length).toBe(before);
   });
+
+  it("shows identifying fields for duplicate titles in Review, omits denied fields, and reads at session as_of", async () => {
+    const historicalAsOf = "2025-05-01";
+    const identifiedDefinition = {
+      ...canvasDefinition,
+      models: canvasDefinition.models.map((model) =>
+        model.id === "m_project"
+          ? { ...model, identifying_fields: ["f_client", "f_status"] }
+          : model,
+      ),
+    };
+    const rows = gridRows(2);
+    rows.m_project = [
+      {
+        ...rows.m_project![0]!,
+        values: {
+          ...rows.m_project![0]!.values,
+          f_name: { type: "text", value: "Billing migration" },
+          f_client: { type: "text", value: "Northwind" },
+          f_status: { type: "enum", value: "planned" },
+        },
+      },
+      {
+        ...rows.m_project![1]!,
+        values: {
+          ...rows.m_project![1]!.values,
+          f_name: { type: "text", value: "Billing migration" },
+          f_client: { type: "text", value: "Contoso" },
+          f_status: { type: "enum", value: "active" },
+        },
+      },
+    ];
+    const memory = createMemoryCanvasClient({
+      definition: identifiedDefinition,
+      rows,
+      session: {
+        id: sessionId,
+        title: "Q2 review",
+        as_of: historicalAsOf,
+        layout: typicalLayout as never,
+      },
+      drafts: { canApprove: true },
+    });
+    memory.seedDraft({
+      actorId: authors.ravi,
+      sessionId: "dup-review",
+      changes: [
+        change(1, "f_estimate", { type: "number", value: "50" }),
+        change(2, "f_estimate", { type: "number", value: "60" }),
+      ],
+    });
+    const list = memory.client.data.list.bind(memory.client.data);
+    const seenAsOf: string[] = [];
+    vi.spyOn(memory.client.data, "list").mockImplementation(async (modelId, query) => {
+      if (modelId === "m_project" && query.work === undefined) {
+        seenAsOf.push(query.asOf);
+        if (query.select?.includes("client")) throw new Error("authorization_denied");
+        const items = await list(modelId, query);
+        return items.map((item) =>
+          query.asOf === historicalAsOf && item.id === projectId(1) && Object.hasOwn(item, "status")
+            ? { ...item, status: "on_hold" }
+            : item,
+        );
+      }
+      return list(modelId, query);
+    });
+
+    mount(memory);
+    fireEvent.click(await review());
+    await waitFor(() =>
+      expect(document.querySelector(`[data-record-cell="${projectId(1)}"]`)).toHaveTextContent(
+        "Billing migration · On hold",
+      ),
+    );
+    await waitFor(() =>
+      expect(document.querySelector(`[data-record-cell="${projectId(2)}"]`)).toHaveTextContent(
+        "Billing migration · Active",
+      ),
+    );
+    expect(document.querySelector(`[data-record-cell="${projectId(1)}"]`)).not.toHaveTextContent(
+      "Northwind",
+    );
+    expect(seenAsOf.length).toBeGreaterThan(0);
+    expect(seenAsOf.every((date) => date === historicalAsOf)).toBe(true);
+  });
 });

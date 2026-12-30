@@ -19,8 +19,11 @@ import {
   displayWire,
   encodeCell,
   fieldHeader,
+  formatRecordLabel,
+  identifyingFieldsOf,
+  labelFieldsOf,
+  readLabelRows,
   modelLabel,
-  titleFieldOf,
   resolveExpression,
   WorkSessionToolInputError,
   mainModelOrder,
@@ -1038,24 +1041,23 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
       const names = new Map<string, string>();
       // Presence stores canonical record IDs. Read each model in turn on the session transaction.
       for (const [model, ids] of idsByModel) {
-        const title = titleFieldOf(model);
-        const rows = await modelOps(model).list({
-          asOf: session.as_of,
-          work: { sessionId: session.id },
-          includePendingDrafts,
-          where: [{ field: "id", op: "in", value: ids }],
-          select: ["id", ...(title === undefined ? [] : [title.name])],
-          limit: ids.length,
-        });
+        const rows = await readLabelRows(
+          model,
+          {
+            asOf: session.as_of,
+            work: { sessionId: session.id },
+            includePendingDrafts,
+            where: [{ field: "id", op: "in", value: ids }],
+            limit: ids.length,
+          },
+          (input) => modelOps(model).list(input),
+          (error) => toolError(error).error.code === "authorization_denied",
+        );
         for (const row of rows) {
-          const name = title === undefined ? undefined : row[title.name];
+          const recordId = row.id;
           names.set(
-            `${model.id}:${row.id}`,
-            typeof name === "string" && name.trim() !== ""
-              ? name
-              : typeof name === "number"
-                ? String(name)
-                : `Untitled ${modelLabel(model)}`,
+            `${model.id}:${recordId}`,
+            formatRecordLabel(model, row, { fallback: `Untitled ${modelLabel(model)}` }),
           );
         }
       }
@@ -2043,17 +2045,25 @@ function createViews(labels: LabelIndex) {
           : ruleView(String((value.rule as { id?: unknown }).id ?? ""), value.rule),
       overlaps: value.overlaps,
     }),
-    record: (model: DataModel, row: Record<string, unknown>) => ({
-      record_id: row.id,
-      values: Object.fromEntries(
-        model.fields
-          .filter((item: DataField) => !item.aliasOf && Object.hasOwn(row, item.name))
-          .map((item: DataField) => [
-            fieldHeader(item),
-            displayDecoded(labels, item, row[item.name]),
-          ]),
-      ),
-    }),
+    record: (model: DataModel, row: Record<string, unknown>) => {
+      const hasIdentifying = identifyingFieldsOf(model).length > 0;
+      const hasLabelField =
+        hasIdentifying && labelFieldsOf(model).some((field) => Object.hasOwn(row, field.name));
+      return {
+        record_id: row.id,
+        ...(hasLabelField
+          ? { label: formatRecordLabel(model, row, { fallback: `Untitled ${modelLabel(model)}` }) }
+          : {}),
+        values: Object.fromEntries(
+          model.fields
+            .filter((item: DataField) => !item.aliasOf && Object.hasOwn(row, item.name))
+            .map((item: DataField) => [
+              fieldHeader(item),
+              displayDecoded(labels, item, row[item.name]),
+            ]),
+        ),
+      };
+    },
     history: (model: DataModel, value: FieldHistoryEntry) => {
       const owner = labels.fieldById(model, value.field_id);
       const enumValue = value.withheld ? undefined : value.enum_value;
@@ -2107,28 +2117,36 @@ function createViews(labels: LabelIndex) {
         revision: session.revision,
         status: session.status,
       },
-      models: definition.models.map((model) => ({
-        model: modelLabel(model),
-        columns: model.fields
-          .filter((item) => item.lifecycle !== "retired" && !item.aliasOf)
-          .map((item) => ({
-            header: fieldHeader(item),
-            type: item.type,
-            ...(item.required ? { required: true } : {}),
-            ...(item.readOnly ? { read_only: true } : {}),
-            ...(item.type === "enum"
-              ? {
-                  options: labels
-                    .options(item)
-                    .filter((option) => option.lifecycle !== "retired")
-                    .map((option) => (typeof option.label === "string" ? option.label : option.id)),
-                }
-              : {}),
-            ...(typeof item.target_model === "string"
-              ? { relates_to: labels.modelLabel(item.target_model) }
-              : {}),
-          })),
-      })),
+      models: definition.models.map((model) => {
+        const identifying = identifyingFieldsOf(model);
+        return {
+          model: modelLabel(model),
+          ...(identifying.length === 0
+            ? {}
+            : { identifying_fields: identifying.map((item) => fieldHeader(item)) }),
+          columns: model.fields
+            .filter((item) => item.lifecycle !== "retired" && !item.aliasOf)
+            .map((item) => ({
+              header: fieldHeader(item),
+              type: item.type,
+              ...(item.required ? { required: true } : {}),
+              ...(item.readOnly ? { read_only: true } : {}),
+              ...(item.type === "enum"
+                ? {
+                    options: labels
+                      .options(item)
+                      .filter((option) => option.lifecycle !== "retired")
+                      .map((option) =>
+                        typeof option.label === "string" ? option.label : option.id,
+                      ),
+                  }
+                : {}),
+              ...(typeof item.target_model === "string"
+                ? { relates_to: labels.modelLabel(item.target_model) }
+                : {}),
+            })),
+        };
+      }),
       ...(() => {
         const parsed = parseLayout(session.layout);
         return parsed.ok
