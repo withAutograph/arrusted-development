@@ -18,7 +18,7 @@ import {
 import { Badge, type BadgeTone } from "../components/Display";
 import { EmptyState } from "../components/EmptyState";
 import { cx, focusRing } from "../components/utils";
-import { ChevronDown, ChevronUp } from "../icons";
+import { ChevronDown, ChevronRight, ChevronUp } from "../icons";
 import type { DataTableAggregate, DataTableFormat } from "./DataTable.validation";
 import type { CompositionSpec } from "./spec";
 
@@ -111,8 +111,12 @@ export type DataTableProps<Row extends object = DataTableRow> = {
    * and empty strings use the placeholder. Use an empty fragment for a blank. */
   cells?: Readonly<Record<string, Readonly<Record<string, ReactNode>>>>;
   rowClassName?: (row: Row) => string | undefined;
-  /** Exclude a group heading or subtotal row from footer aggregates. */
+  /** Exclude a supplied subtotal or heading from aggregates and group counts. */
   isGroupRow?: (row: Row) => boolean;
+  /** Group detail rows by a column's raw value or by a stable ID and display label. */
+  groupBy?: string | ((row: Row) => { id: string; label: string });
+  /** Subtotal cells in each group heading, using the same cell definitions as the footer. */
+  groupAggregates?: Readonly<Record<string, DataTableFooterCell>>;
   /** Total or label rows under the body. */
   footer?: readonly DataTableFooterRowSpec[];
   /** Visible table name. Give a caption or an ariaLabel. */
@@ -352,14 +356,47 @@ function staticSortValue(
 
 type KeyedRow<Row extends object> = { key: string; id: string | undefined; row: Row };
 
+type GroupDetails<Row extends object> = { id: string; label: string; detailRows: Row[] };
+
+type RowGroup<Row extends object> = {
+  group?: GroupDetails<Row>;
+  rows: readonly KeyedRow<Row>[];
+};
+
+function columnGroup(row: object, columnId: string) {
+  const value = rowCellValue(row, columnId);
+  if (isEmptyCell(value)) return { id: "empty", label: "Not set" };
+  if (isLinkValue(value)) return { id: `link:${value.href}`, label: value.label };
+  return { id: `${typeof value}:${value}`, label: String(value) };
+}
+
+function groupDataTableRows<Row extends object>(
+  rows: readonly KeyedRow<Row>[],
+  groupBy: NonNullable<DataTableProps<Row>["groupBy"]>,
+  isGroupRow: DataTableProps<Row>["isGroupRow"],
+): RowGroup<Row>[] {
+  const groups = new Map<string, { group: GroupDetails<Row>; rows: KeyedRow<Row>[] }>();
+  for (const entry of rows) {
+    const { id, label } =
+      typeof groupBy === "function" ? groupBy(entry.row) : columnGroup(entry.row, groupBy);
+    let bucket = groups.get(id);
+    if (!bucket) {
+      bucket = { group: { id, label, detailRows: [] }, rows: [] };
+      groups.set(id, bucket);
+    }
+    bucket.rows.push(entry);
+    if (!isGroupRow?.(entry.row)) bucket.group.detailRows.push(entry.row);
+  }
+  return Array.from(groups.values());
+}
+
 function sortDataTableRows<Row extends object>(
   rows: readonly KeyedRow<Row>[],
-  column: DataTableColumnSpec | undefined,
+  column: DataTableColumnSpec,
   direction: DataTableSort["direction"],
-  locale: string,
+  collator: Intl.Collator,
 ): readonly KeyedRow<Row>[] {
-  if (!column) return rows;
-  const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
+  if (rows.length < 2) return rows;
   const factor = direction === "ascending" ? 1 : -1;
   return rows
     .map((entry, index) => ({
@@ -429,9 +466,9 @@ function FooterContent(props: {
 /**
  * A static table for reports, snapshots, and record detail. Formats typed
  * values with tabular digits, computes footer aggregates, supports sticky
- * headers/first column, client or controlled sorting, and optional row
- * selection. Use `OperationalDataTable` when you need filters, search, or
- * saved views.
+ * headers/first column, one level of grouping, client or controlled sorting,
+ * and optional row selection. Use `OperationalDataTable` when you need
+ * filters, search, or saved views.
  */
 export function DataTable<Row extends object>(props: DataTableProps<Row>) {
   const {
@@ -441,6 +478,8 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
     footer,
     rowClassName,
     isGroupRow,
+    groupBy,
+    groupAggregates,
     caption,
     description,
     ariaLabel,
@@ -482,10 +521,40 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
     () => (footer?.length && isGroupRow ? rows.filter((row) => !isGroupRow(row)) : rows),
     [footer, isGroupRow, rows],
   );
-  const rowsWithKeys = useMemo(
-    () => sortDataTableRows(keyedInputRows, sortColumn, sort?.direction ?? "ascending", locale),
-    [keyedInputRows, sortColumn, sort?.direction, locale],
+  const groups = useMemo<RowGroup<Row>[]>(
+    () =>
+      groupBy === undefined || columns.length === 0
+        ? [{ rows: keyedInputRows }]
+        : groupDataTableRows(keyedInputRows, groupBy, isGroupRow),
+    [keyedInputRows, groupBy, isGroupRow, columns.length],
   );
+  const sortedGroups = useMemo(() => {
+    const collator = sortColumn
+      ? new Intl.Collator(locale, { numeric: true, sensitivity: "base" })
+      : undefined;
+    let rowOffset = 0;
+    return groups.map(({ group, rows }) => {
+      const startIndex = rowOffset;
+      rowOffset += rows.length;
+      return {
+        group,
+        startIndex,
+        rows:
+          sortColumn && collator
+            ? sortDataTableRows(rows, sortColumn, sort?.direction ?? "ascending", collator)
+            : rows,
+      };
+    });
+  }, [groups, sortColumn, sort?.direction, locale]);
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleGroup = (id: string) => {
+    setCollapsedGroups((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const changeSort = useCallback(
     (columnId: string) => {
@@ -532,19 +601,87 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
   const headPad = compact
     ? "px-[var(--space-3)] py-[var(--space-1-5)]"
     : "px-[var(--space-4)] py-[var(--space-2)]";
+  const childPad = compact
+    ? "pe-[var(--space-3)] ps-[calc(var(--space-3)+var(--space-4))] py-[var(--space-1-5)]"
+    : "pe-[var(--space-4)] ps-[calc(var(--space-4)+var(--space-4))] py-[var(--space-2-5)]";
   const stickyCell = (index: number) =>
     stickyFirstColumn && !selectable && index === 0
       ? "sticky left-0 z-[1] max-w-[var(--size-table-sticky-column-max)] whitespace-normal group-data-[scrolled=true]/table:shadow-[var(--shadow-table-sticky-edge)]"
       : undefined;
 
+  const groupCellClass = cx(
+    "border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] align-middle font-[var(--font-weight-semibold)]",
+    cellPad,
+  );
+  const renderGroupHeading = (group: GroupDetails<Row>, collapsed: boolean) => (
+    <tr>
+      {selectable ? <td className={groupCellClass} /> : null}
+      {columns.map((column, index) => {
+        const cell =
+          groupAggregates && Object.hasOwn(groupAggregates, column.id)
+            ? groupAggregates[column.id]
+            : undefined;
+        const subtotal = (
+          <FooterContent cell={cell} column={column} rows={group.detailRows} locale={locale} />
+        );
+        if (index === 0) {
+          const DisclosureIcon = collapsed ? ChevronRight : ChevronDown;
+          const count = group.detailRows.length;
+          return (
+            <th
+              key={column.id}
+              scope="rowgroup"
+              className={cx(groupCellClass, stickyCell(index), "text-left")}
+            >
+              <button
+                type="button"
+                aria-expanded={!collapsed}
+                onClick={() => toggleGroup(group.id)}
+                className={cx(
+                  "-mx-[var(--space-1)] inline-flex max-w-full items-start gap-[var(--space-1)] rounded-[var(--radius-ui-xs)] px-[var(--space-1)] text-left",
+                  focusRing,
+                )}
+              >
+                <DisclosureIcon aria-hidden="true" className="size-[1em] shrink-0 self-center" />
+                <span className="[overflow-wrap:anywhere]">
+                  {group.label}{" "}
+                  <span className="text-[var(--color-text-muted)]">
+                    ({count} {count === 1 ? "row" : "rows"})
+                  </span>
+                </span>
+              </button>
+              {cell != null ? (
+                <div className={alignClass[columnAlign(column)]}>{subtotal}</div>
+              ) : null}
+            </th>
+          );
+        }
+        return (
+          <td
+            key={column.id}
+            className={cx(
+              groupCellClass,
+              alignClass[columnAlign(column)],
+              "whitespace-nowrap [font-variant-numeric:tabular-nums]",
+            )}
+          >
+            {subtotal}
+          </td>
+        );
+      })}
+    </tr>
+  );
+
   const hasCaption = caption !== undefined && caption !== null && caption !== "";
   const hasDescription = description !== undefined && description !== null && description !== "";
   const isFormattedTable = columns.some((column) => Boolean(column.format));
-  const sortLabel = sortColumn ? `Sorted by ${sortColumn.label}, ${sort?.direction}` : "";
+  const sortLabel = sortColumn
+    ? `Sorted${groupBy === undefined ? "" : " within groups"} by ${sortColumn.label}, ${sort?.direction}`
+    : "";
   const hasRichEmpty = Boolean(emptyState || emptyTitle || emptyDescription);
   const totalColSpan = Math.max(1, columns.length + (selectable ? 1 : 0));
 
-  if (rowsWithKeys.length === 0 && (columns.length === 0 || (!hasRichEmpty && !hasCaption))) {
+  if (rows.length === 0 && (columns.length === 0 || (!hasRichEmpty && !hasCaption))) {
     return (
       <div
         data-data-table
@@ -688,8 +825,8 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
               })}
             </tr>
           </thead>
-          <tbody>
-            {rowsWithKeys.length === 0 ? (
+          {rows.length === 0 ? (
+            <tbody>
               <tr>
                 <td colSpan={totalColSpan} className="p-0">
                   {/* Pin the empty state to the visible frame, so a wide table keeps it centred. */}
@@ -712,131 +849,155 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
                   </div>
                 </td>
               </tr>
-            ) : (
-              rowsWithKeys.map(({ key, id, row }, rowIndex) => {
-                const last = rowIndex === rowsWithKeys.length - 1;
-                const selectRow =
-                  id !== undefined && onRowSelect ? () => onRowSelect(id, row) : undefined;
-                const isSelected = Boolean(selectRow && selectedRowId === id);
-                const suppliedCells =
-                  cells && id !== undefined && Object.hasOwn(cells, id) ? cells[id] : undefined;
-                const firstCell = rowCellValue(row, columns[0]?.id ?? "");
-                const selectionTargetLabel = isLinkValue(firstCell)
-                  ? firstCell.label
-                  : String(firstCell ?? rowIndex + 1);
-                return (
-                  <tr
-                    key={key}
-                    data-selected={isSelected ? "true" : undefined}
-                    className={cx("group/row", selectRow && "cursor-pointer", rowClassName?.(row))}
-                    onClick={
-                      selectRow &&
-                      ((event) => {
-                        const target = event.target;
-                        if (
-                          event.defaultPrevented ||
-                          !(target instanceof Element) ||
-                          target.closest("tr") !== event.currentTarget
-                        )
-                          return;
-                        const control = target.closest(interactiveRowTarget);
-                        if (control && event.currentTarget.contains(control)) return;
-                        selectRow();
-                      })
-                    }
-                  >
-                    {selectable ? (
-                      <td
-                        className={cx(
-                          "bg-[var(--color-bg-surface)] align-middle group-data-[selected=true]/row:bg-[var(--color-bg-selected)]",
-                          !last && "border-b border-[var(--color-border-subtle)]",
-                          cellPad,
-                        )}
-                      >
-                        {selectRow ? (
-                          <button
-                            type="button"
-                            data-record-selection="true"
-                            aria-pressed={isSelected}
-                            aria-label={`${selectionLabel ?? "Select record"}: ${selectionTargetLabel}`}
+            </tbody>
+          ) : (
+            sortedGroups.map(({ group, rows: groupRows, startIndex }) => {
+              const collapsed = group !== undefined && collapsedGroups.has(group.id);
+              return (
+                <tbody key={group ? `group:${group.id}` : "flat"}>
+                  {group ? renderGroupHeading(group, collapsed) : null}
+                  {!collapsed
+                    ? groupRows.map(({ key, id, row }, rowIndex) => {
+                        const last = rowIndex === groupRows.length - 1;
+                        const selectRow =
+                          id !== undefined && onRowSelect ? () => onRowSelect(id, row) : undefined;
+                        const isSelected = Boolean(selectRow && selectedRowId === id);
+                        const suppliedCells =
+                          cells && id !== undefined && Object.hasOwn(cells, id)
+                            ? cells[id]
+                            : undefined;
+                        const firstCell = rowCellValue(row, columns[0]?.id ?? "");
+                        const selectionTargetLabel = isLinkValue(firstCell)
+                          ? firstCell.label
+                          : String(firstCell ?? startIndex + rowIndex + 1);
+                        return (
+                          <tr
+                            key={key}
+                            data-selected={isSelected ? "true" : undefined}
                             className={cx(
-                              "rounded-[var(--radius-control)] text-[var(--color-action-primary-ink)]",
-                              focusRing,
+                              "group/row",
+                              selectRow && "cursor-pointer",
+                              rowClassName?.(row),
                             )}
-                            onClick={selectRow}
-                            onKeyDown={(event) => {
-                              const offset =
-                                event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-                              if (!offset && event.key !== "Home" && event.key !== "End") return;
-                              event.preventDefault();
-                              const buttons = Array.from(
-                                event.currentTarget
-                                  .closest("table")
-                                  ?.querySelectorAll<HTMLButtonElement>(
-                                    ":scope > tbody > tr > td > button[data-record-selection]",
-                                  ) ?? [],
-                              );
-                              const current = buttons.indexOf(event.currentTarget);
-                              const next =
-                                event.key === "Home"
-                                  ? 0
-                                  : event.key === "End"
-                                    ? buttons.length - 1
-                                    : Math.max(0, Math.min(buttons.length - 1, current + offset));
-                              buttons[next]?.focus();
-                            }}
+                            onClick={
+                              selectRow &&
+                              ((event) => {
+                                const target = event.target;
+                                if (
+                                  event.defaultPrevented ||
+                                  !(target instanceof Element) ||
+                                  target.closest("tr") !== event.currentTarget
+                                )
+                                  return;
+                                const control = target.closest(interactiveRowTarget);
+                                if (control && event.currentTarget.contains(control)) return;
+                                selectRow();
+                              })
+                            }
                           >
-                            {isSelected ? "Selected" : "Select"}
-                          </button>
-                        ) : null}
-                      </td>
-                    ) : null}
-                    {columns.map((column, index) => {
-                      const Cell =
-                        index === 0 && columns.length > 1 && isFormattedTable ? "th" : "td";
-                      const align = columnAlign(column);
-                      return (
-                        <Cell
-                          key={column.id}
-                          scope={Cell === "th" ? "row" : undefined}
-                          data-format={column.format}
-                          style={column.align ? { textAlign: column.align } : undefined}
-                          className={cx(
-                            "bg-[var(--color-bg-surface)] align-middle group-data-[selected=true]/row:bg-[var(--color-bg-selected)]",
-                            !last && "border-b border-[var(--color-border-subtle)]",
-                            cellPad,
-                            alignClass[align],
-                            column.wrap
-                              ? "min-w-[var(--size-table-wrap-column-min)] whitespace-normal"
-                              : "whitespace-nowrap",
-                            (column.format && numericFormats.has(column.format)) ||
-                              column.format === "date"
-                              ? "[font-variant-numeric:tabular-nums]"
-                              : undefined,
-                            index === 0 && isFormattedTable
-                              ? "font-[var(--font-weight-medium)]"
-                              : "font-[var(--font-weight-normal)]",
-                            stickyCell(index),
-                          )}
-                        >
-                          <DataTableCellContent
-                            suppliedCells={suppliedCells}
-                            value={rowCellValue(row, column.id)}
-                            column={column}
-                            row={row}
-                            locale={locale}
-                            nullLabel={nullLabel}
-                            compact={compact}
-                          />
-                        </Cell>
-                      );
-                    })}
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-          {footer && footer.length > 0 && rowsWithKeys.length > 0 ? (
+                            {selectable ? (
+                              <td
+                                className={cx(
+                                  "bg-[var(--color-bg-surface)] align-middle group-data-[selected=true]/row:bg-[var(--color-bg-selected)]",
+                                  !last && "border-b border-[var(--color-border-subtle)]",
+                                  cellPad,
+                                )}
+                              >
+                                {selectRow ? (
+                                  <button
+                                    type="button"
+                                    data-record-selection="true"
+                                    aria-pressed={isSelected}
+                                    aria-label={`${selectionLabel ?? "Select record"}: ${selectionTargetLabel}`}
+                                    className={cx(
+                                      "rounded-[var(--radius-control)] text-[var(--color-action-primary-ink)]",
+                                      focusRing,
+                                    )}
+                                    onClick={selectRow}
+                                    onKeyDown={(event) => {
+                                      const offset =
+                                        event.key === "ArrowDown"
+                                          ? 1
+                                          : event.key === "ArrowUp"
+                                            ? -1
+                                            : 0;
+                                      if (!offset && event.key !== "Home" && event.key !== "End")
+                                        return;
+                                      event.preventDefault();
+                                      const buttons = Array.from(
+                                        event.currentTarget
+                                          .closest("table")
+                                          ?.querySelectorAll<HTMLButtonElement>(
+                                            ":scope > tbody > tr > td > button[data-record-selection]",
+                                          ) ?? [],
+                                      );
+                                      const current = buttons.indexOf(event.currentTarget);
+                                      const next =
+                                        event.key === "Home"
+                                          ? 0
+                                          : event.key === "End"
+                                            ? buttons.length - 1
+                                            : Math.max(
+                                                0,
+                                                Math.min(buttons.length - 1, current + offset),
+                                              );
+                                      buttons[next]?.focus();
+                                    }}
+                                  >
+                                    {isSelected ? "Selected" : "Select"}
+                                  </button>
+                                ) : null}
+                              </td>
+                            ) : null}
+                            {columns.map((column, index) => {
+                              const Cell =
+                                index === 0 && columns.length > 1 && isFormattedTable ? "th" : "td";
+                              const align = columnAlign(column);
+                              return (
+                                <Cell
+                                  key={column.id}
+                                  scope={Cell === "th" ? "row" : undefined}
+                                  data-format={column.format}
+                                  style={column.align ? { textAlign: column.align } : undefined}
+                                  className={cx(
+                                    "bg-[var(--color-bg-surface)] align-middle group-data-[selected=true]/row:bg-[var(--color-bg-selected)]",
+                                    !last && "border-b border-[var(--color-border-subtle)]",
+                                    group && index === 0 ? childPad : cellPad,
+                                    alignClass[align],
+                                    column.wrap
+                                      ? "min-w-[var(--size-table-wrap-column-min)] whitespace-normal"
+                                      : "whitespace-nowrap",
+                                    (column.format && numericFormats.has(column.format)) ||
+                                      column.format === "date"
+                                      ? "[font-variant-numeric:tabular-nums]"
+                                      : undefined,
+                                    index === 0 && isFormattedTable
+                                      ? "font-[var(--font-weight-medium)]"
+                                      : "font-[var(--font-weight-normal)]",
+                                    stickyCell(index),
+                                  )}
+                                >
+                                  <DataTableCellContent
+                                    suppliedCells={suppliedCells}
+                                    value={rowCellValue(row, column.id)}
+                                    column={column}
+                                    row={row}
+                                    locale={locale}
+                                    nullLabel={nullLabel}
+                                    compact={compact}
+                                  />
+                                </Cell>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })
+                    : null}
+                </tbody>
+              );
+            })
+          )}
+          {footer && footer.length > 0 && rows.length > 0 ? (
             <tfoot>
               {footer.map((footerRow, footerIndex) => (
                 <tr key={footerRow.id}>

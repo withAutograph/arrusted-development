@@ -10,6 +10,7 @@ import {
   OperationalDataTable,
   type DataTableColumn,
   type DataTableFilter,
+  type DataTableProps,
   type DataTableSort,
   type DataTableSpec,
 } from "../DataTable";
@@ -181,6 +182,124 @@ it("keeps keyed nodes attached through sorting and aggregates the underlying det
       .getAllByRole("row")
       .map((row) => row.textContent),
   ).toEqual(["14", "Apple", "Zebra"]);
+});
+
+it("sorts only within groups and preserves detail totals when one or all groups collapse", async () => {
+  const user = userEvent.setup();
+  const rows = [
+    { id: "a", item: "Apples", category: "Fruit", amount: 9 },
+    { id: "b", item: "Carrots", category: "Vegetables", amount: 1 },
+    { id: "c", item: "Pears", category: "Fruit", amount: 2 },
+    { id: "d", item: "Leeks", category: "Vegetables", amount: 20 },
+    { id: "subtotal", item: "Legacy subtotal", category: "Fruit", amount: 11 },
+  ];
+  const props = {
+    rows,
+    columns: [
+      { id: "item", label: "Item" },
+      { id: "amount", label: "Amount", format: "currency", currency: "USD", sortable: true },
+    ],
+    groupAggregates: { amount: { aggregate: "sum" } },
+    footer: [{ id: "total", cells: { item: "Total", amount: { aggregate: "sum" } } }],
+    isGroupRow: (row: (typeof rows)[number]) => row.id === "subtotal",
+    stickyFirstColumn: true,
+  } satisfies DataTableProps<(typeof rows)[number]>;
+  const { rerender } = render(<DataTable {...props} groupBy="category" />);
+  const fruit = screen.getByRole("button", { name: "Fruit (2 rows)" });
+  const vegetables = screen.getByRole("button", { name: "Vegetables (2 rows)" });
+  const fruitHeading = screen.getByRole("rowheader", { name: "Fruit (2 rows)" });
+  expect(fruitHeading).toHaveAttribute("scope", "rowgroup");
+  expect(fruitHeading).toHaveClass("sticky");
+  expect(fruit).toHaveAttribute("aria-expanded", "true");
+  const expectTotals = () => {
+    expect(within(screen.getByRole("row", { name: /Fruit/ })).getByText("$11.00")).toBeVisible();
+    expect(
+      within(screen.getByRole("row", { name: /Vegetables/ })).getByText("$21.00"),
+    ).toBeVisible();
+    expect(within(screen.getByRole("row", { name: /Total/ })).getByText("$32.00")).toBeVisible();
+  };
+  expectTotals();
+
+  await user.click(screen.getByRole("button", { name: "Amount" }));
+  expect(screen.getAllByRole("rowheader").map((header) => header.textContent)).toEqual([
+    "Fruit (2 rows)",
+    "Pears",
+    "Apples",
+    "Legacy subtotal",
+    "Vegetables (2 rows)",
+    "Carrots",
+    "Leeks",
+    "Total",
+  ]);
+  await user.click(screen.getByRole("button", { name: "Amount" }));
+  expect(screen.getAllByRole("rowheader").map((header) => header.textContent)).toEqual([
+    "Fruit (2 rows)",
+    "Legacy subtotal",
+    "Apples",
+    "Pears",
+    "Vegetables (2 rows)",
+    "Leeks",
+    "Carrots",
+    "Total",
+  ]);
+
+  fruit.focus();
+  await user.keyboard("{Enter}");
+  expect(fruit).toHaveFocus();
+  expect(fruit).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Apples")).toBeNull();
+  expect(screen.getByText("Carrots")).toBeVisible();
+  expectTotals();
+  await user.click(vegetables);
+  expect(screen.queryByText("Carrots")).toBeNull();
+  expectTotals();
+
+  rerender(<DataTable {...props} />);
+  expect(screen.queryByRole("button", { name: "Fruit (2 rows)" })).toBeNull();
+  expect(screen.getByText("Apples")).toBeVisible();
+  expect(screen.getByText("Carrots")).toBeVisible();
+  expect(screen.getByText("$32.00")).toBeVisible();
+});
+
+it("keeps controlled selection and visible-row keyboard navigation across group collapse", async () => {
+  const user = userEvent.setup();
+  const rows = [
+    { id: "a", name: "Apples", category: "fruit" },
+    { id: "b", name: "Carrots", category: "vegetables" },
+    { id: "c", name: "Rice", category: "grain" },
+  ];
+  const onRowSelect = vi.fn();
+  render(
+    <DataTable
+      rows={rows}
+      columns={[{ id: "name", label: "Item" }]}
+      groupBy={(row) => ({ id: row.category, label: row.category.toUpperCase() })}
+      selectedRowId="b"
+      onRowSelect={onRowSelect}
+    />,
+  );
+
+  const vegetables = screen.getByRole("button", { name: "VEGETABLES (1 row)" });
+  const apples = screen.getByRole("button", { name: "Select record: Apples" });
+  const carrotButton = () => screen.getByRole("button", { name: "Select record: Carrots" });
+  expect(carrotButton()).toHaveAttribute("aria-pressed", "true");
+
+  await user.click(vegetables);
+  expect(screen.queryByRole("button", { name: "Select record: Carrots" })).toBeNull();
+  apples.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("button", { name: "Select record: Rice" })).toHaveFocus();
+  expect(onRowSelect).not.toHaveBeenCalled();
+
+  vegetables.focus();
+  await user.keyboard(" ");
+  expect(vegetables).toHaveAttribute("aria-expanded", "true");
+  expect(carrotButton()).toHaveAttribute("aria-pressed", "true");
+  apples.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(carrotButton()).toHaveFocus();
+  await user.click(screen.getByRole("cell", { name: "Carrots" }));
+  expect(onRowSelect).toHaveBeenCalledExactlyOnceWith("b", rows[1]);
 });
 
 it("renders an actionable empty-state explanation supplied by the app and a default fallback", () => {
