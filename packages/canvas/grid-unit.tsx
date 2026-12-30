@@ -33,7 +33,7 @@ import { useEditableRowVersionGridPreview } from "@modules/editable-grid/useEdit
 
 import { failureMessage, type CanvasClient, type CanvasRecord } from "./client";
 import { formatMoney, formatNumber } from "./money";
-import { listLabelRecords } from "./record-names";
+import { listLabelRecords, listPickerPage } from "./record-names";
 import {
   creationMarkField,
   draftMark,
@@ -586,13 +586,9 @@ function useRelationOptions(
               async (query: string) => {
                 const { sessionId, asOf } = sessionRef.current;
                 if (sessionId === null || asOf === null) return { options: [], truncated: false };
-                const records = await listLabelRecords(client, target, {
+                const { records } = await listPickerPage(client, target, query, {
                   asOf,
                   work: { sessionId },
-                  // An empty query (the picker opening) lists the first options.
-                  ...(query.trim() === "" ? {} : { search: { query, fields: [title.name] } }),
-                  orderBy: [{ field: title.name, direction: "asc" }],
-                  // Enough to rank by name: the kernel orders names as text.
                   limit: searchScan,
                 });
                 return pickerPage(

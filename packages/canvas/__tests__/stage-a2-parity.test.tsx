@@ -310,12 +310,29 @@ describe("Stage A2 Canvas parity", () => {
       const n = String(idx + 1).padStart(3, "0");
       return {
         id: `00000000-0000-4000-8000-000000001${n}`,
-        values: { label: { type: "text" as const, value: `Tag ${n}` } },
+        values: {
+          label: { type: "text" as const, value: `Tag ${n}` },
+          code: { type: "text" as const, value: `Code ${n}` },
+        },
       };
     });
     const tag105Id = tags[104]!.id;
     const memory = createMemoryCanvasClient({
-      definition: manyRelDefinition,
+      definition: {
+        ...manyRelDefinition,
+        models: manyRelDefinition.models.map((model) =>
+          model.id !== "tag"
+            ? model
+            : {
+                ...model,
+                identifying_fields: ["code"],
+                fields: [
+                  ...model.fields,
+                  { id: "code", name: "code", type: "text", required: false, readOnly: false },
+                ],
+              },
+        ),
+      },
       rows: {
         tag: tags,
         task: [{ id: TASK_1, values: { title: { type: "text", value: "Scale task" } } }],
@@ -344,13 +361,20 @@ describe("Stage A2 Canvas parity", () => {
       return el!;
     });
 
-    await user.type(searchInput, "Tag 105");
+    await user.type(searchInput, "105");
+    await waitFor(() =>
+      expect(
+        document.querySelectorAll(`[data-relation-add="tags"] option[value="${tag105Id}"]`),
+      ).toHaveLength(1),
+    );
+    await user.clear(searchInput);
+    await user.type(searchInput, "Code 105");
 
     await waitFor(() => {
       const opt = document.querySelector<HTMLOptionElement>(
         `[data-relation-add="tags"] option[value="${tag105Id}"]`,
       );
-      expect(opt?.textContent).toBe("Tag 105");
+      expect(opt?.textContent).toBe("Tag 105 · Code 105");
     });
 
     const addSelect = document.querySelector<HTMLSelectElement>('[data-relation-add="tags"]')!;

@@ -17,7 +17,7 @@ import type { FieldValue } from "@contracts";
 
 import { failureMessage, type CanvasClient, type CanvasRecord } from "./client";
 import { useCommentMode } from "./comment-mode";
-import { listLabelRecords, readRecordNames, recordNameKey, type RecordRef } from "./record-names";
+import { listPickerPage, readRecordNames, recordNameKey, type RecordRef } from "./record-names";
 import {
   creationMarkField,
   draftMark,
@@ -154,17 +154,13 @@ function RelationListEditor({
     const trimmed = query.trim();
     let live = true;
     if (offset > 0) setLoadingMore(true);
-    void listLabelRecords(client, target, {
+    void listPickerPage(client, target, trimmed, {
       asOf,
       work: { sessionId },
-      ...(trimmed !== "" && title !== undefined
-        ? { search: { query: trimmed, fields: [title.name] } }
-        : {}),
-      ...(title !== undefined ? { orderBy: [{ field: title.name, direction: "asc" }] } : {}),
       limit: PAGE_SIZE,
       offset,
     })
-      .then((items) => {
+      .then(({ records: items, hasMore }) => {
         if (!live) return;
         const page = items.map((item) => ({ id: item.id, label: recordTitle(target, item) }));
         setOptions((prev) => {
@@ -179,7 +175,7 @@ function RelationListEditor({
           }
           return next;
         });
-        setHasMore(items.length === PAGE_SIZE);
+        setHasMore(hasMore);
         if (trimmed === "" && items.length === PAGE_SIZE) setSearchable(true);
       })
       .catch(() => {
@@ -197,7 +193,7 @@ function RelationListEditor({
 
   const loadMore = () => {
     if (loadingMore || !hasMore) return;
-    setOffset(options.length);
+    setOffset(offset + PAGE_SIZE);
   };
 
   const selectedIds = new Set(currentKeys.map((key) => key.value));
