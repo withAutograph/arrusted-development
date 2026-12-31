@@ -71,6 +71,7 @@ async function mountGrid(rows = ROWS) {
         rowData={surfaceProps.rows}
         getRowId={({ data }) => data.record_id}
         columnDefs={surfaceProps.columnDefs}
+        animateRows={false}
         suppressColumnVirtualisation
         stopEditingWhenCellsLoseFocus
         onGridReady={(event) => {
@@ -265,6 +266,10 @@ describe("editable grid values", () => {
     grid.pasteBoolean("unknown");
     expect(grid.dirtyCount).toBe(0);
 
+    grid.pasteBoolean(" No ");
+    expect(grid.pending("active")).toEqual({ type: "bool", value: false });
+    grid.pasteBoolean("YES");
+    expect(grid.dirtyCount).toBe(0);
     grid.pasteBoolean("false");
     expect(grid.pending("active")).toEqual({ type: "bool", value: false });
 

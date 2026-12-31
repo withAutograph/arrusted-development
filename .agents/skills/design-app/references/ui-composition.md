@@ -36,6 +36,14 @@ groups keeps subtotals and grand totals based on all supplied detail rows.
 If the app supplies its own subtotal rows, use `isGroupRow` to exclude them
 from aggregates. Never present one page as the full total.
 
+For a ratio, supply `groupAggregates={(rows, groupId) => ...}` and return a
+map of column IDs to numeric subtotals. Divide the summed inputs and use
+`null` when the denominator is zero. Set `sortGroupsBySubtotal` to order
+groups too. For a linked chart, use `onRowHover={setHighlightedId}` to
+follow pointer and focus on keyed detail rows. Clear the highlight on
+`null`. Use `Tooltip` directly on a native trigger inside scrollable tables.
+The panel renders outside the scroll region.
+
 Use `GroupedGrid` for nested groups and more advanced reports. `GroupedGrid`
 and `bootstrapAdvancedGrid` come from `arrusted/ui/grid-advanced` and require
 AG Grid Enterprise.
@@ -106,6 +114,56 @@ For searchable reports, use `OperationalDataTable` and list the authorized
 `searchableColumnIds` for local search. Omit selection when there are no bulk
 actions. Use `filterType: "decimal"` in the column definition for exact decimal
 strings, with `formatFilterValue` for display. Keep identifiers as text.
+
+## Proposed changes to a view or form
+
+Use one controlled state for toolbar edits, shortcuts and assistant suggestions.
+The app chooses the active view, which fields are allowed now and when to apply
+a suggestion. Never take the field definitions or the allowed actions from
+the proposal. Describe only fields and options the caller can use.
+
+```ts
+import {
+  getFilterOperators, prefillSchemaForm, validateFiltersForFields,
+  type FilterField, type SchemaFormSpec, type TableViewState,
+} from "arrusted/ui";
+
+function describeView(fields: FilterField[]) {
+  return {
+    actions: ["replace_filters", "clear_filters"],
+    fields: fields.map(field => ({ ...field, operators: getFilterOperators(field) })),
+  };
+}
+
+function replaceFilters(view: TableViewState, fields: FilterField[], input: unknown) {
+  try {
+    const filters = validateFiltersForFields(input, fields);
+    return { ok: true, view: { ...view, filters } } as const;
+  } catch (error) {
+    return { ok: false, code: "invalid_filters", message: String(error) } as const;
+  }
+}
+
+function suggestDraft(form: SchemaFormSpec, input: unknown) {
+  try {
+    return { ok: true, form: prefillSchemaForm(form, input) } as const;
+  } catch (error) {
+    return { ok: false, code: "invalid_prefill", message: String(error) } as const;
+  }
+}
+```
+
+Give `OperationalDataTable` those same `filterFields` and `view.filters`.
+Use `replaceFilters(view, fields, next)` for both `onFiltersChange` and
+proposed conditions such as `[{ columnId: "cost", operator: "greater_than", value: 25 }]`.
+Set the view only on success. Pass `[]` to clear. This preserves sort and
+visible columns. Save separately through the app's saved-view adapter.
+
+For a partial suggestion like `{ quantity: 3 }`, pass the current
+`SchemaFormComposition` config to `suggestDraft`. Mark read-only fields
+`disabled`. Show the returned config for review. A bad entry rejects the
+whole patch. Required and step checks still run on native submission. Never
+invoke submit to prefill. Recheck permissions and values on the server at Save.
 
 ## Collect input
 

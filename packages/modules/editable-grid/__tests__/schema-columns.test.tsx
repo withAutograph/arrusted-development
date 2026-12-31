@@ -694,6 +694,11 @@ describe("schema-driven editable-grid columns", () => {
 
   it("wires bool fields through AG Grid checkbox plus the bool value bridge", () => {
     const ctx = makeCtx();
+    const received: unknown[] = [];
+    vi.mocked(ctx.fieldSetter).mockReturnValue(({ newValue }) => {
+      received.push(newValue);
+      return true;
+    });
     const columns = buildSchemaColumnDefs(
       ctx,
       schemaWithFields([{ id: "is_open", label: "Open", type: "bool", required: false }]),
@@ -703,7 +708,15 @@ describe("schema-driven editable-grid columns", () => {
     const col = columns[0]!;
     expect(col.cellEditor).toBe("agCheckboxCellEditor");
     expect(col.valueGetter).toBe("getter:is_open");
-    expect(col.valueSetter).toEqual(expect.any(Function));
+    const set = col.valueSetter;
+    if (typeof set !== "function") throw new Error("Missing boolean setter");
+    const paste = (newValue: string) => set({ newValue } as Parameters<typeof set>[0]);
+    expect(paste("false")).toBe(true);
+    expect(paste(" No ")).toBe(true);
+    expect(paste("yes")).toBe(true);
+    expect(paste(" ")).toBe(true);
+    expect(paste("not a boolean")).toBe(false);
+    expect(received).toEqual([false, false, true, null]);
     expect(ctx.fieldSetter).toHaveBeenCalledWith("is_open", "bool", {
       validate: undefined,
     });

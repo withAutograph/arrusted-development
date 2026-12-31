@@ -1,3 +1,9 @@
+import {
+  assertUniqueValues,
+  rejectUnknownKeys,
+  requirePlainObject,
+} from "../../../engines/format/spec-primitives";
+import { parseIsoCalendarDate } from "../../../engines/format/table";
 import { optionalString, requireArray, requireObject, requireString } from "./spec";
 import type {
   SchemaFormFieldSpec,
@@ -175,4 +181,48 @@ function validateSchemaFormFieldValue(
     return value;
   }
   throw new Error(`${name} uses an unsupported schema form control`);
+}
+
+/** Validate a partial suggestion against the host's current form. Required
+ * fields may still need input. Native validation and submission stay separate. */
+export function prefillSchemaForm(form: SchemaFormSpec, suggestion: unknown): SchemaFormSpec {
+  const patch = requirePlainObject(suggestion, "prefill");
+  assertUniqueValues(
+    form.fields.map((field) => field.id),
+    "schema_form field ids",
+  );
+  const editable = form.fields.filter((field) => !field.hidden && !field.disabled);
+  rejectUnknownKeys(
+    patch,
+    editable.map((field) => field.id),
+    "prefill",
+  );
+  const fields = form.fields.map((field) => {
+    if (!Object.hasOwn(patch, field.id)) return field;
+    const name = `prefill.${field.id}`;
+    const value = validateSchemaFormFieldValue(field.control, patch[field.id], field.options, name);
+    if (value === undefined) throw new Error(`${name} needs a value or null`);
+    if (field.control === "text" && typeof value === "string" && /[\r\n]/.test(value)) {
+      throw new Error(`${name} must fit on one line`);
+    }
+    if (
+      typeof value === "number" &&
+      ((field.min !== undefined && value < field.min) ||
+        (field.max !== undefined && value > field.max))
+    )
+      throw new Error(`${name} is outside the allowed range`);
+    if (
+      field.control === "date" &&
+      typeof value === "string" &&
+      (!parseIsoCalendarDate(value) || value.startsWith("0000-"))
+    )
+      throw new Error(`${name} needs a valid calendar date`);
+    if (
+      field.control === "select" &&
+      field.options?.some((option) => option.value === value && option.disabled)
+    )
+      throw new Error(`${name} cannot use a disabled option`);
+    return { ...field, value };
+  });
+  return { ...form, fields };
 }

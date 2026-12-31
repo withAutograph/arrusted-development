@@ -1160,3 +1160,83 @@ it("clears a linked chart when the highlighted table unmounts", () => {
   unmount();
   expect(latest.mock.calls).toEqual([[null, null]]);
 });
+
+it("sorts groups by calculated ratios or standard totals while keeping missing values last", () => {
+  const rows = [
+    { id: "0", team: "Empty", won: 0, total: 0, rate: null },
+    { id: "1", team: "Small", won: 1, total: 1, rate: 1 },
+    { id: "2", team: "Large", won: 5, total: 10, rate: 0.5 },
+    { id: "3", team: "Large", won: 1, total: 2, rate: 0.5 },
+    { id: "4", team: "Large", won: 1, total: 1, rate: 1 },
+    { id: "5", team: "Large", won: 7, total: 13, rate: 7 / 13 },
+  ];
+  render(
+    <DataTable
+      columns={[
+        { id: "team", label: "Team", sortable: true },
+        { id: "won", label: "Wins", sortable: true },
+        { id: "rate", label: "Rate", format: "percent", decimals: 1, sortable: true },
+      ]}
+      rows={rows}
+      groupBy="team"
+      isGroupRow={(row) => row.id === "5"}
+      sortGroupsBySubtotal
+      groupAggregates={(details) => {
+        const total = details.reduce((n, r) => n + r.total, 0);
+        return {
+          won: { aggregate: "sum" },
+          rate: total ? details.reduce((n, r) => n + r.won, 0) / total : null,
+        };
+      }}
+    />,
+  );
+  const order = () =>
+    screen
+      .getAllByRole("button", { name: /rows?\)/ })
+      .map((cell) => cell.textContent?.split(" ")[0]);
+  const large = screen.getByRole("button", { name: "Large (3 rows)" });
+  expect(large.closest("tr")).toHaveTextContent("53.8%");
+  expect(order()).toEqual(["Empty", "Small", "Large"]);
+  fireEvent.click(large);
+  const rate = screen.getByRole("button", { name: "Rate" });
+  fireEvent.click(rate);
+  expect(order()).toEqual(["Large", "Small", "Empty"]);
+  fireEvent.click(rate);
+  expect(order()).toEqual(["Small", "Large", "Empty"]);
+  expect(large).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Wins" }));
+  expect(order()).toEqual(["Empty", "Small", "Large"]);
+  expect(screen.getByText("Sorted groups and rows by Wins, ascending")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Team" }));
+  expect(order()).toEqual(["Empty", "Small", "Large"]);
+  expect(screen.getByText("Sorted within groups by Team, ascending")).toBeInTheDocument();
+  expect(large.closest("tr")).toHaveTextContent("53.8%");
+});
+
+it("sorts numeric subtotals before labels and undefined ratios in either direction", () => {
+  const rows = ["Label", "Loss", "Zero visits", "Gain"].map((team, i) => ({
+    id: team,
+    team,
+    result: ["N/A", -2, NaN, 1][i]!,
+  }));
+  render(
+    <DataTable
+      columns={[
+        { id: "team", label: "Team" },
+        { id: "rate", label: "Rate", sortable: true },
+      ]}
+      rows={rows}
+      groupBy="team"
+      sortGroupsBySubtotal
+      groupAggregates={([row]) => ({ rate: row!.result })}
+    />,
+  );
+  const order = () =>
+    screen.getAllByRole("button", { name: /\(1 row\)/ }).map((b) => b.textContent);
+  const sort = screen.getByRole("button", { name: "Rate" });
+  fireEvent.click(sort);
+  expect(order()).toEqual(["Loss (1 row)", "Gain (1 row)", "Label (1 row)", "Zero visits (1 row)"]);
+  fireEvent.click(sort);
+  expect(order()).toEqual(["Gain (1 row)", "Loss (1 row)", "Label (1 row)", "Zero visits (1 row)"]);
+  expect(screen.queryByText("NaN")).not.toBeInTheDocument();
+});
