@@ -4,6 +4,8 @@ import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotoc
 import {
   createDataClient,
   getDraftCorrectionConflicts,
+  readWorkCreations,
+  readWorkDeletions,
   type DataContext,
   type DataDefinition,
   type WorkTarget,
@@ -429,10 +431,15 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
             structuredContent: { session_id: created.session_id },
           };
         }
-        return {
-          content: [{ type: "text", text: JSON.stringify(payload) }],
-          ...(result.ok ? {} : { isError: true }),
-        };
+        const content = [{ type: "text" as const, text: JSON.stringify(payload) }];
+        if (spec.id === "record_history" && result.ok) {
+          // The limit applies before field expansion and permission checks.
+          content.push({
+            type: "text",
+            text: `History covers up to ${args.limit ?? 50} recent snapshots. Older or restricted history may be absent. The first visible entry need not be the creation.`,
+          });
+        }
+        return { content, ...(result.ok ? {} : { isError: true }) };
       },
     );
   }
@@ -712,10 +719,8 @@ function registerCanvas(
           }),
     },
     async ({ session }) => {
-      const work = createDataClient(
-        input.definition,
-        input.contextForTurn(randomUUID()),
-      ).workSessions;
+      const context = input.contextForTurn(randomUUID());
+      const work = createDataClient(input.definition, context).workSessions;
       const sessions = await work.request({ operation: "list" });
       const wanted = session.trim().toLowerCase();
       const titled = sessions.filter(
@@ -744,27 +749,12 @@ function registerCanvas(
           ],
           isError: true,
         };
-      // The agent context reads staged entries in pages (never the whole overlay).
-      let staged = 0;
-      let after: WorkTarget | undefined;
-      for (;;) {
-        const page = await work.request({
-          operation: "entries",
-          session_id: found.id,
-          limit: 1000,
-          ...(after === undefined ? {} : { after }),
-        });
-        staged += page.entries.length;
-        if (!page.has_more || page.next === null) break;
-        after = page.next;
-      }
+      const summary = await stagedSummary(context, input.definition.schemaVersion, work, found);
       return {
         content: [
           {
             type: "text",
-            text: `${found.title}, as of ${String(found.as_of).slice(0, 10)}: ${staged} staged ${
-              staged === 1 ? "change" : "changes"
-            }. Open it on the web: ${canvas.webLink(found.id)}`,
+            text: `${found.title}, as of ${String(found.as_of).slice(0, 10)}: ${summary}. Open it on the web: ${canvas.webLink(found.id)}`,
           },
         ],
         structuredContent: { session_id: found.id },
@@ -864,4 +854,40 @@ function registerCanvas(
 /** A Streamable HTTP handler (web-standard fetch) for the app-mounted MCP route. */
 export function createWorkSessionMcpHandler(input: WorkSessionMcpInput) {
   return createMcpHandler(() => createWorkSessionMcpServer(input));
+}
+
+// Use the same narrow reads as the agent. A new row can be empty or
+// have many field entries. Count it once, independently of those entries.
+async function stagedSummary(
+  context: DataContext,
+  schemaVersion: string,
+  work: ReturnType<typeof createDataClient>["workSessions"],
+  { id: sessionId, revision }: { id: string; revision: number },
+) {
+  const unavailable =
+    "Staged counts unavailable. Check read_entries, read_creations and read_deletions";
+  try {
+    const created = await readWorkCreations(context, schemaVersion, sessionId);
+    const deleted = await readWorkDeletions(context, schemaVersion, sessionId);
+    if (created.revision !== revision || deleted.revision !== revision) return unavailable;
+    let edits = 0;
+    let after: WorkTarget | undefined;
+    for (;;) {
+      const page = await work.request({
+        operation: "entries",
+        session_id: sessionId,
+        limit: 1000,
+        ...(after === undefined ? {} : { after }),
+      });
+      if (page.revision !== revision) return unavailable;
+      for (const entry of page.entries) if (entry.base_version !== null) edits++;
+      if (!page.has_more) break;
+      if (!page.next) return unavailable;
+      after = page.next;
+    }
+    return `Visible staged changes — field edits: ${edits}, new records: ${created.creations.length}, deletions: ${deleted.deletions.length}`;
+  } catch {
+    // A restricted connection may still open the session it listed.
+    return unavailable;
+  }
 }

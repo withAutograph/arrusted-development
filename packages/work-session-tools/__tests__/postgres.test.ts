@@ -975,7 +975,7 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
         title: "Draft visibility",
         as_of: asOf,
       });
-      await data.workSessions.request({
+      const staged = await data.workSessions.request({
         operation: "stage",
         session_id: sessionId,
         changes: [
@@ -1072,6 +1072,54 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
             { model: "Item", record_id: ada!.id, record: "Ada from session" },
           ]);
         }
+
+        // A custom report pins the discussion to a real record. The
+        // person specifies the calculated metric and period in the question.
+        const thread_id = randomUUID();
+        const thread = { session_id: sessionId, thread_id };
+        const opened = await data.workSessions.request({
+          ...thread,
+          operation: "thread_open",
+          expected_revision: staged.revision,
+          request_id: randomUUID(),
+          anchor: { model_id: "item", record_id: ada!.id },
+        });
+        const message =
+          "Share of total score on 2026-01-02, including drafts. Why did this change?";
+        const asked = await data.workSessions.request({
+          ...thread,
+          operation: "thread_reply",
+          expected_revision: opened.revision,
+          request_id: randomUUID(),
+          message,
+        });
+        const described = await call("describe_workspace", { session_id: sessionId });
+        assert.equal(described.ok, true);
+        const [question] = (
+          described.data as {
+            open_threads: { thread_id: string; anchor: unknown; messages: { message: string }[] }[];
+          }
+        ).open_threads;
+        assert.equal(question!.thread_id, thread_id);
+        assert.deepEqual(question!.anchor, { model: "Item", record_id: ada!.id });
+        assert.equal(question!.messages[0]!.message, message);
+        const reply = await call("reply", {
+          ...thread,
+          expected_revision: asked.revision,
+          message: "The pending draft includes a third item.",
+        });
+        assert.equal(reply.ok, true, JSON.stringify(reply));
+        const current = await data.workSessions.request({
+          operation: "get",
+          session_id: sessionId,
+          overlay: false,
+        });
+        const messages = (current.threads[thread_id] as { messages: { author_kind: string }[] })
+          .messages;
+        assert.deepEqual(
+          messages.map((m) => m.author_kind),
+          ["human", "agent"],
+        );
       } finally {
         await handle.close();
       }
@@ -1244,6 +1292,10 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
         assert.notEqual(mcpResult.isError, true, JSON.stringify(mcpResult.content));
         const mcpText = (mcpResult.content as { text: string }[])[0]!.text;
         assert.deepEqual(JSON.parse(mcpText), rows);
+        assert.match(
+          (mcpResult.content as { text: string }[])[1]!.text,
+          /up to 50 recent snapshots/,
+        );
         assert.equal(mcpText.includes("private author note"), false);
         assert.equal(mcpText.includes("private-source-ref"), false);
 

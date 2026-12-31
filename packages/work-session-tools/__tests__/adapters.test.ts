@@ -584,11 +584,12 @@ test("MCP: the canvas resource and open_canvas, standing alone as text", async (
       expect(opened.structuredContent).toEqual({ session_id: sessionId });
       const text = (opened.content as { text: string }[])[0]!.text;
       expect(text).toContain(header.title);
-      expect(text).toContain("2 staged changes");
+      expect(text).toContain("field edits: 2, new records: 0, deletions: 0");
       expect(text).toContain(`https://apps.test/app/${sessionId}`);
     }
-    // Only what the agent context may read: the list and entry pages.
-    expect(h.calls.map((call) => call.input.operation)).not.toContain("get");
+    expect(h.capabilities).toContain("work_session.read_creations");
+    expect(h.capabilities).toContain("work_session.read_deletions");
+    expect(h.capabilities).not.toContain("work_session.get");
     const missing = await client.callTool({ name: "open_canvas", arguments: { session: "nope" } });
     expect(missing.isError).toBe(true);
     // Two sessions share a title: an error naming the ambiguity, never the first.
@@ -1271,11 +1272,23 @@ test("MCP: revise_draft forwards exact corrections, conflict choices and retries
 });
 
 test("MCP: without a built view, open_canvas answers in text and no resource is offered", async () => {
-  const h = fakeContext(({ input }) =>
-    input.operation === "list"
-      ? [header]
-      : { revision: 3, has_more: false, next: null, entries: [] },
-  );
+  let revision = 3;
+  const h = fakeContext(({ input }) => {
+    if (input.operation === "list") return [header];
+    if (input.include_deletions) return { revision, deletions: [deletion] };
+    if (input.include_creations)
+      return { revision, creations: [{ ...deletion, record_id: otherRecordId }] };
+    return {
+      revision: 3,
+      has_more: false,
+      next: null,
+      entries: ["owner", "score"].map((id) => ({
+        ...entry(id, null),
+        record_id: otherRecordId,
+        base_version: null,
+      })),
+    };
+  });
   const handler = createWorkSessionMcpHandler({
     definition,
     conversationId: "mcp-connection",
@@ -1304,6 +1317,17 @@ test("MCP: without a built view, open_canvas answers in text and no resource is 
       `https://apps.test/app/${sessionId}`,
     );
 
+    expect(opened.content).toMatchObject([
+      { text: expect.stringContaining("field edits: 0, new records: 1, deletions: 1") },
+    ]);
+    revision++;
+    const changed = await client.callTool({
+      name: "open_canvas",
+      arguments: { session: sessionId },
+    });
+    expect(changed.content).toMatchObject([
+      { text: expect.stringContaining("Staged counts unavailable") },
+    ]);
     const openImporter = tools.find((tool) => tool.name === "open_importer");
     expect(openImporter).toBeDefined();
     expect(openImporter?._meta).toBeUndefined();

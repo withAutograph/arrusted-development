@@ -2772,7 +2772,13 @@ names, and sends the person's selection and last 20 actions there with
 plus structured content (the selection's kind, model, column headers and
 record count; never a record id, token, code or request id: the agent names
 records through `describe_workspace`). `open_canvas` refuses a title several
-sessions share and asks for the id. The app's build builds the canvas host's
+sessions share and asks for the id. Its summary counts visible field edits
+to existing records, new records (including empty ones) and deletions
+separately. If reads fail or revisions disagree, it omits counts.
+MCP `record_history` keeps its JSON array in the first text block and states
+the snapshot limit in the next (default 50, maximum 100). A snapshot can
+yield multiple fields. Visibility and the limit can omit older entries.
+The app's build builds the canvas host's
 `dist/mcp-app.html` before `next build`; where the document is absent the MCP
 route offers no view (no resources capability, no `resourceUri`) and
 `open_canvas` answers in text only. Presence is written once the session's
