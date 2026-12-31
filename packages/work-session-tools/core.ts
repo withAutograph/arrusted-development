@@ -430,13 +430,13 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Reading record history",
     capability: read,
     description:
-      'Read a record\'s canonical field history (saved changes only). When available, enum history uses the recorded label as value and includes enum_value with option_id, event_label, and current_label (null when unavailable). Check active options before writing, since retired options can still have labels. Withheld entries have null value and omit enum_value. Entries preserve version_id, applied_at, deletion (tombstones_record), restoration (untombstones_record, or a reverted tombstone), and reversal (stage "reverted" and reverted_by). Do not treat the first visible row as record creation.',
+      'Read a record\'s canonical field history (saved changes only). When available, enum history uses the recorded label as value and includes enum_value with option_id, event_label, and current_label (null when unavailable). Check active options before writing, since retired options can still have labels. Withheld entries have null value and omit enum_value. Entries preserve version_id, applied_at, deletion (tombstones_record), restoration (untombstones_record, or a reverted tombstone), and reversal (stage "reverted" and reverted_by). History covers up to 50 recent snapshots by default (limit 1–100), with multiple field entries per snapshot possible. Older or restricted history may be absent. Do not treat the first visible row as record creation.',
     inputSchema: schema.object(
       {
         model: schema.model,
         record_id: schema.recordId,
         as_of: { type: "string" },
-        limit: { type: "integer", minimum: 1 },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
       },
       ["model", "record_id"],
     ),
