@@ -1061,3 +1061,90 @@ it("uses the same empty label for overrides and renderers without losing deliber
   );
   expect(screen.getAllByRole("link", { name: "Detail" })).toHaveLength(2);
 });
+
+it("reports the whole keyed row without enabling selection or losing keyboard focus", () => {
+  const hover = vi.fn();
+  const rows = [
+    { code: "a", name: "Alpha" },
+    { code: "b", name: "Beta" },
+  ];
+  const table = (data: typeof rows) => (
+    <DataTable
+      ariaLabel="Topics"
+      rows={data}
+      getRowId={(row) => row.code}
+      onRowHover={hover}
+      columns={[
+        { id: "name", label: "Name", renderCell: (_, row) => <a href="#detail">{row.name}</a> },
+        { id: "code", label: "Code", renderCell: (_, row) => <button>{row.code}</button> },
+      ]}
+    />
+  );
+  const { rerender } = render(table(rows));
+  expect(screen.queryByRole("button", { name: /Select record/ })).toBeNull();
+  const link = screen.getByText("Alpha");
+  const button = screen.getByText("a");
+  const other = screen.getByText("Beta");
+  act(() => link.focus());
+  act(() => button.focus());
+  expect(hover.mock.calls).toEqual([["a", rows[0]]]);
+  fireEvent.pointerOver(other.closest("td")!);
+  const refreshed = { code: "a", name: "New Alpha" };
+  rerender(table([refreshed, rows[1]!]));
+  fireEvent.pointerOut(other.closest("td")!);
+  expect(hover.mock.calls.slice(1)).toEqual([
+    ["b", rows[1]],
+    ["a", refreshed],
+  ]);
+  const cell = button.closest("td")!;
+  rerender(
+    <DataTable
+      ariaLabel="Topics"
+      rows={[refreshed]}
+      getRowId={(row) => row.code}
+      columns={[
+        { id: "name", label: "Name" },
+        { id: "code", label: "Code" },
+      ]}
+      onRowHover={hover}
+    />,
+  );
+  expect(cell).toBeInTheDocument();
+  expect(hover).toHaveBeenLastCalledWith(null, null);
+  fireEvent.pointerOver(cell);
+  expect(hover).toHaveBeenLastCalledWith("a", refreshed);
+  rerender(
+    <DataTable
+      ariaLabel="Topics"
+      rows={[refreshed]}
+      getRowId={(row) => row.code}
+      columns={config.columns}
+      isGroupRow={() => true}
+      onRowHover={hover}
+    />,
+  );
+  expect(hover).toHaveBeenLastCalledWith(null, null);
+});
+
+it("highlights only detail rows and clears on group collapse", () => {
+  const onRowHover = vi.fn();
+  const onRowSelect = vi.fn();
+  render(
+    <DataTable
+      ariaLabel="Topics"
+      columns={config.columns}
+      rows={config.rows}
+      groupBy={() => ({ id: "all", label: "Everyone" })}
+      onRowHover={onRowHover}
+      onRowSelect={onRowSelect}
+    />,
+  );
+  const group = screen.getByRole("button", { name: /Everyone/ });
+  fireEvent.pointerOver(group);
+  expect(onRowHover).not.toHaveBeenCalled();
+  fireEvent.pointerOver(screen.getByText("Item Beta"));
+  expect(onRowHover).toHaveBeenCalledWith("b", config.rows[1]);
+  expect(onRowSelect).not.toHaveBeenCalled();
+  fireEvent.click(group);
+  expect(onRowHover).toHaveBeenLastCalledWith(null, null);
+});
