@@ -59,6 +59,7 @@ import { makeDiffCellRenderer } from "./diff-cell-renderer";
 import {
   buildSchemaColumnDefs,
   parseColumnPasteValue,
+  parsePastedBoolean,
   type BuildSchemaColumnsOptions,
 } from "./schema-columns";
 import { columnPasteAnchor } from "./column-paste";
@@ -1095,12 +1096,16 @@ function useEditableRowVersionGridCore(
         // committing nothing) stages an explicit clear instead of an empty
         // value; required fields refuse it. Emptying an already-empty cell is
         // a no-op, checked first so it is never refused.
-        const emptied = isEmptyPrimitive(params.newValue);
+        let value: unknown = params.newValue;
+        if (fieldType === "bool" && value != null && typeof value !== "boolean") {
+          if (typeof value !== "string") return false;
+          value = parsePastedBoolean(value);
+          if (value === undefined) return false;
+        }
+        const emptied = isEmptyPrimitive(value);
         if (emptied && dropRedundantClear(params.data.record_id, fieldId)) return true;
         if (emptied && refuseRequiredClear(params.data.record_id, fieldId)) return false;
-        const next: FieldValue | null = emptied
-          ? null
-          : makeFieldValue(fieldType, params.newValue, prior);
+        const next: FieldValue | null = emptied ? null : makeFieldValue(fieldType, value, prior);
         const projectedRow = rowWithPendingValue(params.data, fieldId, next);
         // Under host staging an edit the host has not reflected yet is what
         // the cell holds, so editing back to the shown value is still an edit.

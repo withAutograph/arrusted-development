@@ -458,13 +458,7 @@ export function buildSchemaColumnDef(
       editable,
       cellEditor: "agCheckboxCellEditor",
       valueGetter: ctx.fieldGetter(field.id),
-      valueSetter: (params) => {
-        const value: unknown = params.newValue;
-        if (value == null || typeof value === "boolean") return setBoolean(params);
-        if (typeof value !== "string") return false;
-        const parsed = parsePastedBoolean(value);
-        return parsed !== undefined && setBoolean({ ...params, newValue: parsed });
-      },
+      valueSetter: setBoolean,
       cellClassRules: { ...ctx.dirtyCellClassRules, ...ctx.invalidCellClassRules },
       cellRenderer,
     };
@@ -796,7 +790,7 @@ function pastedTextList(text: string): FieldValue | null {
   return items.length === 0 ? null : { type: "text_list", value: items };
 }
 
-function parsePastedBoolean(text: string): boolean | null | undefined {
+export function parsePastedBoolean(text: string): boolean | null | undefined {
   switch (text.trim().toLowerCase()) {
     case "true":
     case "yes":

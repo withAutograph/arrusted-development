@@ -116,8 +116,12 @@ export type DataTableProps<Row extends object = DataTableRow> = {
   isGroupRow?: (row: Row) => boolean;
   /** Group detail rows by a column's raw value or by a stable ID and display label. */
   groupBy?: string | ((row: Row) => { id: string; label: string });
-  /** Subtotal cells in each group heading, using the same cell definitions as the footer. */
-  groupAggregates?: Readonly<Record<string, DataTableFooterCell>>;
+  /** Fixed definitions or app-computed totals from this group's detail rows only. */
+  groupAggregates?:
+    | Readonly<Record<string, DataTableFooterCell>>
+    | ((rows: readonly Row[], groupId: string) => Readonly<Record<string, DataTableFooterCell>>);
+  /** Order groups by the sorted column's subtotal, with missing values last. */
+  sortGroupsBySubtotal?: boolean;
   /** Total or label rows under the body. */
   footer?: readonly DataTableFooterRowSpec[];
   /** Visible table name. Give a caption or an ariaLabel. */
@@ -359,7 +363,12 @@ function staticSortValue(
 
 type KeyedRow<Row extends object> = { key: string; id: string | undefined; row: Row };
 
-type GroupDetails<Row extends object> = { id: string; label: string; detailRows: Row[] };
+type GroupDetails<Row extends object> = {
+  id: string;
+  label: string;
+  detailRows: Row[];
+  totals?: Readonly<Record<string, DataTableFooterCell>>;
+};
 
 type RowGroup<Row extends object> = {
   group?: GroupDetails<Row>;
@@ -377,6 +386,7 @@ function groupDataTableRows<Row extends object>(
   rows: readonly KeyedRow<Row>[],
   groupBy: NonNullable<DataTableProps<Row>["groupBy"]>,
   isGroupRow: DataTableProps<Row>["isGroupRow"],
+  aggregates: DataTableProps<Row>["groupAggregates"],
 ): RowGroup<Row>[] {
   const groups = new Map<string, { group: GroupDetails<Row>; rows: KeyedRow<Row>[] }>();
   for (const entry of rows) {
@@ -390,22 +400,26 @@ function groupDataTableRows<Row extends object>(
     bucket.rows.push(entry);
     if (!isGroupRow?.(entry.row)) bucket.group.detailRows.push(entry.row);
   }
+  for (const { group } of groups.values()) {
+    group.totals =
+      typeof aggregates === "function" ? aggregates(group.detailRows, group.id) : aggregates;
+  }
   return Array.from(groups.values());
 }
 
-function sortDataTableRows<Row extends object>(
-  rows: readonly KeyedRow<Row>[],
-  column: DataTableColumnSpec,
+function sortByValue<T>(
+  rows: readonly T[],
+  value: (entry: T) => string | number | null,
   direction: DataTableSort["direction"],
   collator: Intl.Collator,
-): readonly KeyedRow<Row>[] {
+): readonly T[] {
   if (rows.length < 2) return rows;
   const factor = direction === "ascending" ? 1 : -1;
   return rows
     .map((entry, index) => ({
       entry,
       index,
-      key: staticSortValue(rowCellValue(entry.row, column.id), column),
+      key: value(entry),
     }))
     .sort((a, b) => {
       // Empty values stay at the bottom in both directions.
@@ -483,6 +497,7 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
     isGroupRow,
     groupBy,
     groupAggregates,
+    sortGroupsBySubtotal = false,
     caption,
     description,
     ariaLabel,
@@ -529,15 +544,31 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
     () =>
       groupBy === undefined || columns.length === 0
         ? [{ rows: keyedInputRows }]
-        : groupDataTableRows(keyedInputRows, groupBy, isGroupRow),
-    [keyedInputRows, groupBy, isGroupRow, columns.length],
+        : groupDataTableRows(keyedInputRows, groupBy, isGroupRow, groupAggregates),
+    [keyedInputRows, groupBy, isGroupRow, groupAggregates, columns.length],
   );
   const sortedGroups = useMemo(() => {
     const collator = sortColumn
       ? new Intl.Collator(locale, { numeric: true, sensitivity: "base" })
       : undefined;
+    const direction = sort?.direction ?? "ascending";
+    const ordered =
+      sortGroupsBySubtotal && sortColumn && collator
+        ? sortByValue(
+            groups,
+            ({ group }) => {
+              if (!group?.totals || !Object.hasOwn(group.totals, sortColumn.id)) return null;
+              const cell = group.totals[sortColumn.id];
+              return cell && typeof cell === "object"
+                ? aggregateColumn(cell.aggregate, sortColumn, group.detailRows)
+                : staticSortValue(cell, sortColumn);
+            },
+            direction,
+            collator,
+          )
+        : groups;
     let rowOffset = 0;
-    return groups.map(({ group, rows }) => {
+    return ordered.map(({ group, rows }) => {
       const startIndex = rowOffset;
       rowOffset += rows.length;
       return {
@@ -545,11 +576,16 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
         startIndex,
         rows:
           sortColumn && collator
-            ? sortDataTableRows(rows, sortColumn, sort?.direction ?? "ascending", collator)
+            ? sortByValue(
+                rows,
+                ({ row }) => staticSortValue(rowCellValue(row, sortColumn.id), sortColumn),
+                direction,
+                collator,
+              )
             : rows,
       };
     });
-  }, [groups, sortColumn, sort?.direction, locale]);
+  }, [groups, sortColumn, sort?.direction, locale, sortGroupsBySubtotal]);
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const hoverRow = useRowHighlight(onRowHover, keyedInputRows);
   const toggleGroup = (id: string) => {
@@ -623,8 +659,8 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
       {selectable ? <td className={groupCellClass} /> : null}
       {columns.map((column, index) => {
         const cell =
-          groupAggregates && Object.hasOwn(groupAggregates, column.id)
-            ? groupAggregates[column.id]
+          group.totals && Object.hasOwn(group.totals, column.id)
+            ? group.totals[column.id]
             : undefined;
         const subtotal = (
           <FooterContent cell={cell} column={column} rows={group.detailRows} locale={locale} />
@@ -681,7 +717,7 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
   const hasDescription = description !== undefined && description !== null && description !== "";
   const isFormattedTable = columns.some((column) => Boolean(column.format));
   const sortLabel = sortColumn
-    ? `Sorted${groupBy === undefined ? "" : " within groups"} by ${sortColumn.label}, ${sort?.direction}`
+    ? `Sorted${groupBy === undefined ? "" : sortGroupsBySubtotal ? " groups and rows" : " within groups"} by ${sortColumn.label}, ${sort?.direction}`
     : "";
   const hasRichEmpty = Boolean(emptyState || emptyTitle || emptyDescription);
   const totalColSpan = Math.max(1, columns.length + (selectable ? 1 : 0));

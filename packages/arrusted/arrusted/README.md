@@ -559,8 +559,44 @@ Use `headerSrOnly` to visually hide a
 column label, and `isGroupRow` to exclude your subtotal rows from the footer.
 For one level of collapsible headings, supply detail rows only and set
 `groupBy="site"` and `groupAggregates={{ quantity: { aggregate: "sum" } }}`.
-Groups keep their initial order. Sorting works within each group, and
-collapsing preserves selection and totals. For nested groups and pivots,
+By default, sorting orders the rows inside each group. Add
+`sortGroupsBySubtotal` to also order groups by the active column's
+subtotal. Missing totals sort last. Collapsing preserves selection and totals.
+
+For a calculated subtotal, pass a function of the detail rows and group ID.
+Return numbers for numeric sorting and formatting. For example, compute the
+group conversion rate from totals so a small sample gets its proper weight.
+
+```tsx
+<DataTable
+  rows={rows}
+  columns={columns}
+  groupBy="site"
+  sortGroupsBySubtotal
+  groupAggregates={(details) => {
+    const visits = details.reduce((sum, row) => sum + row.visits, 0);
+    const orders = details.reduce((sum, row) => sum + row.orders, 0);
+    return { visits, orders, rate: visits ? orders / visits : null };
+  }}
+/>
+```
+
+Use `onRowHover={(id, row) => ...}` to highlight the matching chart mark
+on pointer entry or focus in a keyed detail row. Both values clear to
+`null` on exit. Keep the ID in state and read current values from your
+rows. Tooltip panels escape scrolling tables. Native element triggers
+no longer have a wrapper span, so remove CSS that targeted it. Text and
+custom component triggers keep a wrapper.
+
+For proposed filters, call `validateFiltersForFields(input, filterFields)`
+before replacing the controlled filters. Pass an empty array to clear.
+Use `prefillSchemaForm(currentSpec, { quantity: 3 })` to prepare a local
+draft for review. It throws on unknown, hidden or disabled fields, invalid
+types, unavailable options, impossible dates and out-of-range numbers.
+It leaves omitted fields untouched. Required and step constraints still
+apply at submission. The packaged UI guide shows both patterns.
+
+For nested groups and pivots,
 use AG Grid Enterprise through `GroupedGrid` from `arrusted/ui/grid-advanced`.
 
 For local search in `OperationalDataTable`, pass controlled `search` and
