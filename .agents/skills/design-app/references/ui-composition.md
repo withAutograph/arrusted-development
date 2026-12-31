@@ -116,7 +116,9 @@ and feed values and validation messages back through `fields` after
 you offer a reset. For a sheet footer, set `formId="details"`, omit the built-in
 button labels and use `<Button type="submit" form="details">Save</Button>`.
 Fields use their IDs as names by default. Pass `required` and numeric `min`,
-`max`, `step` to let the browser validate before submit. For one or two inputs, use `FieldFrame`, `TextField` and
+`max`, `step` to let the browser validate before submit. A required checkbox must
+be checked. Use a required choice with an empty initial option when either
+Yes or No is a valid answer. For one or two inputs, use `FieldFrame`, `TextField` and
 `Button` in a semantic form.
 
 Use `onValueChange` to update state from `TextField`, `TextArea`, `Select`,

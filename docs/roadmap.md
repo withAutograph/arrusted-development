@@ -6,7 +6,7 @@
 
 ---
 
-## Current State (`0.4.2` Published, `0.4.3` In Repository)
+## Current State
 
 The [0.4.3 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-042-to-043)
 cover native form validation and the refreshed app guides.
@@ -14,7 +14,7 @@ cover native form validation and the refreshed app guides.
 See the [0.4.2 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-041-to-042)
 before testing on a copy of an existing app.
 
-See the [quick start](../README.md#quick-start) to create an app with `0.4.2` or the
+See the [quick start](../README.md#quick-start) to create an app with the [latest release](https://www.npmjs.com/package/arrusted) or the
 [source setup](../README.md#working-from-source) to run from this checkout.
 For existing apps, see the [0.4 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-030-to-040)
 and [changelog](../CHANGELOG.md).
@@ -22,9 +22,9 @@ The completed items below record what each change delivered at the time. Use the
 [contracts](contracts.md) for current behavior, including agent permissions.
 
 - **Published on npm (`latest`, Sigstore provenance via OIDC Trusted Publishing):**
-  - `arrusted@0.4.2` (consolidated unscoped package: core, auth, UI, Canvas, MCP)
-  - `@arrusted/cli-darwin-arm64@0.4.2`
-  - `@arrusted/cli-linux-x64@0.4.2`
+  - `arrusted@latest` (consolidated unscoped package: core, auth, UI, Canvas, MCP)
+  - `@arrusted/cli-darwin-arm64@latest`
+  - `@arrusted/cli-linux-x64@latest`
 - **Packaging & Runtime:**
   - Single unscoped `arrusted` package with layered `arrusted/ui/styles.css` + opt-in `arrusted/ui/base.css`, SSR-safe `arrusted/canvas`, Node-safe `arrusted/canvas/server`, `arrusted/auth/{agent,ui}`, MIT `ag-charts-community` default, and packaged `assets/mcp-app.html`.
   - `migrate.ts`, `restore-points.ts`, and `migration-lock.ts` live canonically under `packages/arrusted/arrusted/src/`; starter `app/` consumes `arrusted/*`.
