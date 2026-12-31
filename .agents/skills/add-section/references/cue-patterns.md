@@ -242,7 +242,7 @@ generated records, or pending creates (for a new channel, submit the pending
 `channel.writes.create(...)` together with the contact write in one
 `operations.apply` call; `lookup_or_create` is not accepted inside
 `many_relations` arrays). On policy-enabled schemas, include
-`"preferred_channels"` in `read_relations` and `write_fields`.
+`"preferred_channels"` in `read_fields` and `write_fields`.
 
 ## `known_aliases` on `lookup` vs `entity` models
 

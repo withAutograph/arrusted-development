@@ -1196,14 +1196,14 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
         grants: [
           {role:"editor",model:"item",operations:["read","create","update","delete"],read_fields:["$id","$version","owner","score"],write_fields:["owner","score"],record:{kind:"all"}},
           {role:"editor",model:"item",operations:["history"],read_fields:["score"],record:{kind:"actor_equals_field",field:"owner"}},
-          {role:"editor",model:"task",operations:["read","create","delete"],read_fields:["$id","$version","project","score"],write_fields:["project","score"],record:{kind:"all"}},
-          {role:"editor",model:"task",operations:["history"],read_fields:["score"],record:{kind:"member_of",field:"project",membership_model:"enrollment",membership_field:"project",actor_field:"user_id"}},
+          {role:"editor",model:"task",operations:["read","create","delete"],read_fields:["$id","$version","project","score","links"],write_fields:["project","score","links"],record:{kind:"all"}},
+          {role:"editor",model:"task",operations:["history"],read_fields:["score","links"],record:{kind:"member_of",field:"project",membership_model:"enrollment",membership_field:"project",actor_field:"user_id"}},
           {role:"editor",model:"enrollment",operations:["read","create","delete"],read_fields:["$id","$version","project","user_id"],write_fields:["project","user_id"],record:{kind:"all"}},
         ]
       }`,
         `{id:"task",label:"Task",kind:"entity",fields:[
         {id:"project",type:"relation",target_model:"item",label:"Project",required:true},
-        {id:"score",type:"number",label:"Score"}]},
+        {id:"score",type:"number",label:"Score"}],many_relations:[{id:"links",label:"Links",target_model:"item"}]},
         {id:"enrollment",label:"Enrollment",kind:"entity",fields:[
         {id:"project",type:"relation",target_model:"item",label:"Project",required:true},
         {id:"user_id",type:"text",label:"User",required:true}]}`,
@@ -1215,6 +1215,7 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
         create(
           values: {
             project: { type: "record_id"; value: string };
+            links?: { type: "record_id"; value: string }[];
             userId?: string;
             score?: string;
           },
@@ -1248,14 +1249,25 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
       const memberId = randomUUID();
       const taskId = randomUUID();
       await enrollment.create({ project, userId: "person" }, { id: memberId, ...opts("join") });
-      await task.create({ project, score: "20" }, { id: taskId, ...opts("task") });
+      await task.create(
+        { project, score: "20", links: [project] },
+        { id: taskId, ...opts("task") },
+      );
       const removed = await task.delete(taskId, opts("remove-task", "2025-01-02"));
       await data.drafts.revert(removed.id, { idempotencyKey: "restore-task" });
-      assert.equal((await task.history({ id: taskId })).length, 2);
+      const links = (await task.history({ id: taskId })).filter((row) => row.field_id === "links");
+      assert.deepEqual(links[0]?.value, { type: "relation_list", value: [project] });
+      assert.equal(links[1]?.tombstones_record, true);
+      assert.equal(links[1]?.value ?? null, null);
       assert.ok((await task.fieldHistory({ id: taskId, field: "score" })).origin);
       await enrollment.delete(memberId, opts("leave", "2025-01-03"));
       await assert.rejects(task.history({ id: taskId, limit: 1 }), /not authorized/);
       await assert.rejects(task.fieldHistory({ id: taskId, field: "score" }), /not authorized/);
+      const other = randomUUID();
+      await item.create({ owner: "person" }, { id: other, ...opts("second") });
+      await item.delete(other, opts("one", "2025-01-02"));
+      await item.delete(other, opts("two", "2025-01-03"));
+      await assert.rejects(item.history({ id: other, limit: 1 }), /not authorized/);
     }, 120_000);
     test("record_history preserves same-day identity, deletion, restoration, reversals and withheld values over PostgreSQL", async () => {
       const policy = ` authorization: {

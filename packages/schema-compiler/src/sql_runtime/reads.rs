@@ -1697,17 +1697,18 @@ begin
       -- A deletion has no stored policy fields. Resolve its image at publication
       -- order, independently of the requested window and any later backfills.
       case when $10 and v.tombstones_record then (
-        select kernel_policy_row_values(to_jsonb(prior), $7)
+        -- Do not reach through an earlier deletion to a stale owner.
+        select case when not prior.tombstones_record then kernel_policy_row_values(to_jsonb(prior), $7) end
         from %I prior
         join change_set pcs on pcs.id = prior.change_set_id
           and pcs.app_id = prior.app_id and pcs.customer_id = prior.customer_id
         where prior.app_id = v.app_id and prior.customer_id = v.customer_id
           and prior.record_id = v.record_id and prior.effective_start <= v.effective_start
           %s
-          and not prior.tombstones_record
+          and prior.id <> v.id
           and kernel_draft_visible_at_order(prior.stage, pcs.status, pcs.applied_order,
             selected.causal_order, pcs.id, pcs.app_id, pcs.customer_id)
-        order by prior.effective_start desc, prior.untombstones_record desc,
+        order by prior.effective_start desc, prior.tombstones_record desc, prior.untombstones_record desc,
           pcs.applied_order desc, prior.id desc
         limit 1
       ) end deletion_policy_values,
@@ -1746,11 +1747,14 @@ begin
     history_allow_actor_id := not policy_declared;
     history_allow_notes := not policy_declared;
     if policy_declared then
-      history_record_values := coalesce(history_row.deletion_policy_values,
+      history_record_values := case when history_row.tombstones_record then
+        coalesce(history_row.deletion_policy_values, jsonb_build_object('$id', record_id))
+      else
         coalesce(history_row.values, '{}'::jsonb)
         || coalesce(history_row.custom_values, '{}'::jsonb)
         || coalesce(history_row.many_relations, '{}'::jsonb)
-        || jsonb_build_object('$id', record_id));
+        || jsonb_build_object('$id', record_id)
+      end;
       if not kernel_policy_grants_record_allowed(
         history_grants, history_required_fields, history_record_values
       ) then
@@ -1839,7 +1843,10 @@ begin
         );
         continue;
       end if;
-      if field_json->>'kind' = 'many_relation' then
+      -- Stored tombstones may retain custom fields and relation lists.
+      if history_row.tombstones_record then
+        entry_value := null;
+      elsif field_json->>'kind' = 'many_relation' then
         entry_value := jsonb_build_object('type', 'relation_list', 'value', coalesce((
           select jsonb_agg(jsonb_build_object('type', 'record_id', 'value', target.value) order by target.ordinal)
           from jsonb_array_elements_text(coalesce(history_row.many_relations->field_id, '[]'::jsonb))
