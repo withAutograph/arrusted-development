@@ -71,6 +71,7 @@ async function mountGrid(rows = ROWS) {
         rowData={surfaceProps.rows}
         getRowId={({ data }) => data.record_id}
         columnDefs={surfaceProps.columnDefs}
+        animateRows={false}
         suppressColumnVirtualisation
         stopEditingWhenCellsLoseFocus
         onGridReady={(event) => {
