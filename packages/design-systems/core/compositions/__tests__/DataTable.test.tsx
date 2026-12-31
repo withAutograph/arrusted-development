@@ -1212,3 +1212,31 @@ it("sorts groups by calculated ratios or standard totals while keeping missing v
   expect(screen.getByText("Sorted within groups by Team, ascending")).toBeInTheDocument();
   expect(large.closest("tr")).toHaveTextContent("53.8%");
 });
+
+it("sorts numeric subtotals before labels and undefined ratios in either direction", () => {
+  const rows = ["Label", "Loss", "Zero visits", "Gain"].map((team, i) => ({
+    id: team,
+    team,
+    result: ["N/A", -2, NaN, 1][i]!,
+  }));
+  render(
+    <DataTable
+      columns={[
+        { id: "team", label: "Team" },
+        { id: "rate", label: "Rate", sortable: true },
+      ]}
+      rows={rows}
+      groupBy="team"
+      sortGroupsBySubtotal
+      groupAggregates={([row]) => ({ rate: row!.result })}
+    />,
+  );
+  const order = () =>
+    screen.getAllByRole("button", { name: /\(1 row\)/ }).map((b) => b.textContent);
+  const sort = screen.getByRole("button", { name: "Rate" });
+  fireEvent.click(sort);
+  expect(order()).toEqual(["Loss (1 row)", "Gain (1 row)", "Label (1 row)", "Zero visits (1 row)"]);
+  fireEvent.click(sort);
+  expect(order()).toEqual(["Gain (1 row)", "Loss (1 row)", "Label (1 row)", "Zero visits (1 row)"]);
+  expect(screen.queryByText("NaN")).not.toBeInTheDocument();
+});

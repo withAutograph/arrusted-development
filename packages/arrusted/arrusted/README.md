@@ -561,7 +561,9 @@ For one level of collapsible headings, supply detail rows only and set
 `groupBy="site"` and `groupAggregates={{ quantity: { aggregate: "sum" } }}`.
 By default, sorting orders the rows inside each group. Add
 `sortGroupsBySubtotal` to also order groups by the active column's
-subtotal. Missing totals sort last. Collapsing preserves selection and totals.
+numeric subtotal. Text labels and missing totals sort last. Collapsing
+preserves selection and totals. For frequently updated reports, keep the
+rows and calculation function stable between renders when inputs are unchanged.
 
 For a calculated subtotal, pass a function of the detail rows and group ID.
 Return numbers for numeric sorting and formatting. For example, compute the

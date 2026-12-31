@@ -202,6 +202,9 @@ export function prefillSchemaForm(form: SchemaFormSpec, suggestion: unknown): Sc
     const name = `prefill.${field.id}`;
     const value = validateSchemaFormFieldValue(field.control, patch[field.id], field.options, name);
     if (value === undefined) throw new Error(`${name} needs a value or null`);
+    if (field.control === "text" && typeof value === "string" && /[\r\n]/.test(value)) {
+      throw new Error(`${name} must fit on one line`);
+    }
     if (
       typeof value === "number" &&
       ((field.min !== undefined && value < field.min) ||

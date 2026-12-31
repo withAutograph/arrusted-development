@@ -120,7 +120,7 @@ export type DataTableProps<Row extends object = DataTableRow> = {
   groupAggregates?:
     | Readonly<Record<string, DataTableFooterCell>>
     | ((rows: readonly Row[], groupId: string) => Readonly<Record<string, DataTableFooterCell>>);
-  /** Order groups by the sorted column's subtotal, with missing values last. */
+  /** Order groups by numeric subtotal. Labels and missing values sort last. */
   sortGroupsBySubtotal?: boolean;
   /** Total or label rows under the body. */
   footer?: readonly DataTableFooterRowSpec[];
@@ -470,6 +470,7 @@ function FooterContent(props: {
   if (typeof cell === "string") return <>{cell}</>;
   const isNumeric = Boolean(column.format && numericFormats.has(column.format));
   if (typeof cell === "number") {
+    if (!Number.isFinite(cell)) return null;
     return <>{isNumeric ? formatColumnNumber(cell, column, locale) : cell}</>;
   }
   const value = aggregateColumn(cell.aggregate, column, rows);
@@ -550,7 +551,10 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
   const sortSubtotals =
     sortGroupsBySubtotal &&
     sortColumn !== undefined &&
-    groups.some(({ group }) => group?.totals && Object.hasOwn(group.totals, sortColumn.id));
+    groups.some(({ group }) => {
+      const cell = group?.totals?.[sortColumn.id];
+      return cell != null && (typeof cell === "object" || Number.isFinite(cell));
+    });
   const sortedGroups = useMemo(() => {
     const collator = sortColumn
       ? new Intl.Collator(locale, { numeric: true, sensitivity: "base" })
@@ -563,9 +567,11 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
             ({ group }) => {
               if (!group?.totals || !Object.hasOwn(group.totals, sortColumn.id)) return null;
               const cell = group.totals[sortColumn.id];
-              return cell && typeof cell === "object"
-                ? aggregateColumn(cell.aggregate, sortColumn, group.detailRows)
-                : staticSortValue(cell, sortColumn);
+              const total =
+                cell && typeof cell === "object"
+                  ? aggregateColumn(cell.aggregate, sortColumn, group.detailRows)
+                  : cell;
+              return typeof total === "number" && Number.isFinite(total) ? total : null;
             },
             direction,
             collator,

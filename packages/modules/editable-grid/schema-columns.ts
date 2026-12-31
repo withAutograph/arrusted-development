@@ -459,10 +459,7 @@ export function buildSchemaColumnDef(
       cellEditor: "agCheckboxCellEditor",
       valueGetter: ctx.fieldGetter(field.id),
       valueSetter: (params) => {
-        const value: unknown = params.newValue;
-        if (value == null || typeof value === "boolean") return setBoolean(params);
-        if (typeof value !== "string") return false;
-        const parsed = parsePastedBoolean(value);
+        const parsed = parseBooleanEdit(params.newValue);
         return parsed !== undefined && setBoolean({ ...params, newValue: parsed });
       },
       cellClassRules: { ...ctx.dirtyCellClassRules, ...ctx.invalidCellClassRules },
@@ -796,8 +793,11 @@ function pastedTextList(text: string): FieldValue | null {
   return items.length === 0 ? null : { type: "text_list", value: items };
 }
 
-export function parsePastedBoolean(text: string): boolean | null | undefined {
-  switch (text.trim().toLowerCase()) {
+export function parseBooleanEdit(value: unknown): boolean | null | undefined {
+  if (value == null) return null;
+  if (typeof value === "boolean") return value;
+  if (typeof value !== "string") return undefined;
+  switch (value.trim().toLowerCase()) {
     case "true":
     case "yes":
       return true;
@@ -847,7 +847,7 @@ function parseDefaultPasteValue(text: string, type: Field["type"]): FieldValue |
       return number === null ? undefined : { type, value: number };
     }
     case "bool": {
-      const boolean = parsePastedBoolean(trimmed);
+      const boolean = parseBooleanEdit(trimmed);
       return typeof boolean === "boolean" ? { type, value: boolean } : undefined;
     }
   }

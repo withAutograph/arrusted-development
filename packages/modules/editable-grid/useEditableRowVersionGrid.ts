@@ -59,7 +59,7 @@ import { makeDiffCellRenderer } from "./diff-cell-renderer";
 import {
   buildSchemaColumnDefs,
   parseColumnPasteValue,
-  parsePastedBoolean,
+  parseBooleanEdit,
   type BuildSchemaColumnsOptions,
 } from "./schema-columns";
 import { columnPasteAnchor } from "./column-paste";
@@ -1096,12 +1096,9 @@ function useEditableRowVersionGridCore(
         // committing nothing) stages an explicit clear instead of an empty
         // value; required fields refuse it. Emptying an already-empty cell is
         // a no-op, checked first so it is never refused.
-        let value: unknown = params.newValue;
-        if (fieldType === "bool" && value != null && typeof value !== "boolean") {
-          if (typeof value !== "string") return false;
-          value = parsePastedBoolean(value);
-          if (value === undefined) return false;
-        }
+        const value: unknown =
+          fieldType === "bool" ? parseBooleanEdit(params.newValue) : params.newValue;
+        if (fieldType === "bool" && value === undefined) return false;
         const emptied = isEmptyPrimitive(value);
         if (emptied && dropRedundantClear(params.data.record_id, fieldId)) return true;
         if (emptied && refuseRequiredClear(params.data.record_id, fieldId)) return false;

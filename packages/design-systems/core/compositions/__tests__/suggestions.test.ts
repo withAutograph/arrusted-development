@@ -29,6 +29,7 @@ it("prefills only visible editable fields and leaves incomplete drafts for revie
       { id: "name", label: "Name", control: "text", required: true },
       { id: "quantity", label: "Quantity", control: "number", min: 0, value: 1 },
       { id: "date", label: "Date", control: "date" },
+      { id: "memo", label: "Memo", control: "textarea" },
       { id: "code", label: "Code", control: "text", hidden: true },
       { id: "owner", label: "Owner", control: "text", disabled: true },
       {
@@ -42,17 +43,25 @@ it("prefills only visible editable fields and leaves incomplete drafts for revie
       },
     ],
   });
-  const next = prefillSchemaForm(form, { quantity: 0, kind: "new", date: "2028-02-29" });
+  const next = prefillSchemaForm(form, {
+    quantity: 0,
+    kind: "new",
+    memo: "One\nTwo",
+    date: "2028-02-29",
+  });
   expect(next.fields.map((f) => f.value)).toEqual([
     undefined,
     0,
     "2028-02-29",
+    "One\nTwo",
     undefined,
     undefined,
     "new",
   ]);
   expect(next.fields[0]!.required).toBe(true);
   for (const bad of [
+    { name: "One\nTwo" },
+    { name: "One\rTwo" },
     { code: "x" },
     { owner: "x" },
     { other: "x" },
