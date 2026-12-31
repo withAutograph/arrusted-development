@@ -1357,6 +1357,63 @@ describe("grid unit", () => {
     });
   });
 
+  it("finds an off-page namesake by readable identifying text and drops revoked matches", async () => {
+    const rows = gridRows(1);
+    rows.m_person = Array.from({ length: 30 }, (_, i) => ({
+      id: personId(i + 1),
+      values: { f_person_name: textValue("Alex"), f_role: textValue(`Team-${i + 1}`) },
+    }));
+    rows.m_person.push({
+      id: personId(31),
+      values: { f_person_name: textValue("Team"), f_role: textValue("Ale") },
+    });
+    const memory = createMemoryCanvasClient({
+      definition: {
+        ...gridDefinition,
+        models: gridDefinition.models.map((m) =>
+          m.id === "m_person" ? { ...m, identifying_fields: ["f_role"] } : m,
+        ),
+      },
+      rows,
+      session: { id: sessionId, title: "Project", as_of: "2026-10-01" },
+    });
+    const list = memory.client.data.list.bind(memory.client.data);
+    let denied = false;
+    vi.spyOn(memory.client.data, "list").mockImplementation(async (id, query) => {
+      if (
+        denied &&
+        id === "m_person" &&
+        (query.search?.fields.includes("role") || query.select?.includes("role"))
+      )
+        throw Object.assign(new Error("restricted"), {
+          envelope: { code: "authorization_denied" },
+        });
+      return list(id, query);
+    });
+    mount(memory);
+    await waitFor(() => expect(cell(1, "f_owner")).toHaveTextContent("Alex"));
+    const user = userEvent.setup();
+    cell(1, "f_owner")!.closest<HTMLElement>(".ag-root-wrapper")!.style.position = "relative";
+    await user.dblClick(cell(1, "f_owner")!);
+    const input = await screen.findByPlaceholderText(/Search owner/i);
+    // An exact match on either column must survive 30 weaker hits on the other.
+    for (const term of ["Team", "Ale"]) {
+      await user.type(input, term);
+      await waitFor(() => expect(screen.getAllByRole("option")[0]).toHaveTextContent("Team · Ale"));
+      await user.clear(input);
+      await waitFor(() => expect(screen.queryByText("Team · Ale")).toBeNull());
+    }
+    await user.type(input, "Team-27");
+    await screen.findByText("Alex · Team-27");
+    denied = true;
+    await act(() => stageAs(memory.client.session, [change(1, "f_client", textValue("Acme"))]));
+    await screen.findByText("No matches");
+    expect(input).toHaveValue("Team-27");
+    await user.clear(input);
+    await user.type(input, "Alex");
+    await waitFor(() => expect(screen.getAllByRole("option", { name: "Alex" })).toHaveLength(20));
+  });
+
   it("refreshes a searched link beyond the first page without discarding the query", async () => {
     const rows = gridRows(1);
     rows.m_person!.push({
