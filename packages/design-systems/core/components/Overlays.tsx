@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type HTMLAttributes,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -409,7 +410,10 @@ function matchesFocusVisible(target: EventTarget | null): boolean {
 export function Tooltip(props: TooltipProps) {
   const { content, children } = props;
   const tooltipId = useId();
-  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<Element | null>(null);
+  const panelRef = useRef<HTMLSpanElement>(null);
+  const [host, setHost] = useState<Element | null>(null);
+  const open = host !== null;
   const [instant, setInstant] = useState(false);
   const pointerOverRef = useRef(false);
   const focusVisibleRef = useRef(false);
@@ -422,20 +426,23 @@ export function Tooltip(props: TooltipProps) {
   }, []);
 
   const show = (immediate?: boolean) => {
+    if (open) return;
     if (timerRef.current !== null) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
+    // A modal dialog occupies the browser top layer, above any body portal.
+    const target = anchorRef.current?.closest("dialog") ?? document.body;
     const warm = immediate || Date.now() - lastTooltipClosedAt < TOOLTIP_WARM_WINDOW_MS;
     if (warm) {
       setInstant(true);
-      setOpen(true);
+      setHost(target);
       return;
     }
     setInstant(false);
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      setOpen(true);
+      setHost(target);
     }, TOOLTIP_OPEN_DELAY_MS);
   };
 
@@ -448,56 +455,102 @@ export function Tooltip(props: TooltipProps) {
     if (open) {
       lastTooltipClosedAt = Date.now();
     }
-    setOpen(false);
+    setHost(null);
   };
 
-  const trigger = isValidElement<{ "aria-describedby"?: string }>(children)
-    ? cloneElement(children as ReactElement<{ "aria-describedby"?: string }>, {
-        "aria-describedby": cx(children.props["aria-describedby"], open && tooltipId) || undefined,
-      })
-    : children;
+  const position = usePortalPosition(open, anchorRef, panelRef, "center");
+  // A hover trigger need not have focus when the user presses Escape.
+  useEffect(() => {
+    if (!open) return;
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        lastTooltipClosedAt = Date.now();
+        setHost(null);
+      }
+    }
+    // Scrolling can clip a focused trigger without blurring it.
+    const visibility =
+      typeof IntersectionObserver === "undefined"
+        ? null
+        : new IntersectionObserver(([entry]) => {
+            if (entry && !entry.isIntersecting) setHost(null);
+          });
+    if (anchorRef.current) visibility?.observe(anchorRef.current);
+    document.addEventListener("keydown", dismiss);
+    return () => {
+      visibility?.disconnect();
+      document.removeEventListener("keydown", dismiss);
+    };
+  }, [open]);
 
-  return (
-    <span
-      className="relative inline-flex"
-      onPointerEnter={(event) => {
-        if (event.pointerType === "touch") return;
-        pointerOverRef.current = true;
-        show();
-      }}
-      onPointerLeave={(event) => {
-        if (event.pointerType === "touch") return;
-        pointerOverRef.current = false;
-        hide();
-      }}
-      onFocus={(event) => {
-        if (!matchesFocusVisible(event.target)) return;
-        focusVisibleRef.current = true;
-        show(true);
-      }}
-      onBlur={() => {
-        focusVisibleRef.current = false;
-        hide();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && (open || timerRef.current !== null)) {
-          focusVisibleRef.current = false;
-          hide(true);
-        }
-      }}
-    >
-      {trigger}
-      <span
-        id={tooltipId}
-        role="tooltip"
-        aria-hidden={!open}
-        data-open={open ? "true" : "false"}
-        data-instant={instant ? "true" : "false"}
-        className="ds-tooltip-surface pointer-events-none absolute bottom-full left-1/2 z-[var(--z-overlay)] mb-[var(--space-2)] whitespace-nowrap rounded-[var(--radius-control)] bg-[var(--color-text-primary)] px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-inverse)] shadow-[var(--shadow-subtle)]"
-      >
-        {content}
+  // Native elements can carry the handlers themselves, preserving grid/flex
+  // sizing. Text and components that may not forward events need an anchor.
+  const child = isValidElement<HTMLAttributes<Element>>(children) ? children : null;
+  const description = cx(child?.props["aria-describedby"], open && tooltipId) || undefined;
+  const trigger: ReactElement<HTMLAttributes<Element>> =
+    child && typeof child.type === "string" ? (
+      child
+    ) : (
+      <span className="inline-flex">
+        {child ? cloneElement(child, { "aria-describedby": description }) : children}
       </span>
-    </span>
+    );
+  const original = trigger.props;
+  return (
+    <>
+      {cloneElement<HTMLAttributes<Element>>(trigger, {
+        "aria-describedby": description,
+        onPointerEnter(event) {
+          original.onPointerEnter?.(event);
+          if (event.pointerType === "touch") return;
+          anchorRef.current = event.currentTarget;
+          pointerOverRef.current = true;
+          show();
+        },
+        onPointerLeave(event) {
+          original.onPointerLeave?.(event);
+          if (event.pointerType === "touch") return;
+          pointerOverRef.current = false;
+          hide();
+        },
+        onFocus(event) {
+          original.onFocus?.(event);
+          if (!matchesFocusVisible(event.target)) return;
+          anchorRef.current = event.currentTarget;
+          focusVisibleRef.current = true;
+          show(true);
+        },
+        onBlur(event) {
+          original.onBlur?.(event);
+          focusVisibleRef.current = false;
+          hide();
+        },
+        onKeyDown(event) {
+          original.onKeyDown?.(event);
+          if (event.key === "Escape") hide(true);
+        },
+      })}
+      {host &&
+        createPortal(
+          <span
+            ref={panelRef}
+            id={tooltipId}
+            role="tooltip"
+            data-open={position ? "true" : "false"}
+            data-instant={instant ? "true" : "false"}
+            style={{
+              position: "fixed",
+              top: position?.top ?? 0,
+              left: position?.left ?? 0,
+              zIndex: position?.inDialog ? "calc(var(--z-overlay) + 1)" : "var(--z-overlay)",
+            }}
+            className="ds-tooltip-surface pointer-events-none box-border w-max max-w-[calc(100vw-16px)] [overflow-wrap:anywhere] rounded-[var(--radius-control)] bg-[var(--color-text-primary)] px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-inverse)] shadow-[var(--shadow-subtle)]"
+          >
+            {content}
+          </span>,
+          host,
+        )}
+    </>
   );
 }
 
@@ -536,9 +589,12 @@ export type BodyPortalPopoverProps = {
   children: ReactNode;
 };
 
-export function BodyPortalPopover(props: BodyPortalPopoverProps) {
-  const { anchorRef, open, onClose, ariaLabel, id, focusOnOpen, align = "end", children } = props;
-  const panelRef = useRef<HTMLDivElement | null>(null);
+function usePortalPosition(
+  open: boolean,
+  anchorRef: RefObject<Element | null>,
+  panelRef: RefObject<HTMLElement | null>,
+  align: "start" | "end" | "center",
+) {
   const [position, setPosition] = useState<{ top: number; left: number; inDialog: boolean } | null>(
     null,
   );
@@ -552,14 +608,15 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
       const anchor = anchorRef.current;
       if (!anchor) return;
       const rect = anchor.getBoundingClientRect();
-      // Right-edge alignment: anchor the panel's right edge to the
-      // trigger's right edge so triggers near the page margin don't
-      // push the panel off-screen. Falls back to left edge for the
-      // first paint, before the panel has measured its own width.
       const panelWidth = panelRef.current?.offsetWidth ?? 0;
       const panelHeight = panelRef.current?.offsetHeight ?? 0;
       const viewportPadding = 8;
-      const preferredLeft = align === "end" && panelWidth > 0 ? rect.right - panelWidth : rect.left;
+      const centered = align === "center";
+      const preferredLeft = centered
+        ? (rect.left + rect.right - panelWidth) / 2
+        : align === "end" && panelWidth > 0
+          ? rect.right - panelWidth
+          : rect.left;
       const maxLeft =
         panelWidth > 0
           ? window.innerWidth - panelWidth - viewportPadding
@@ -568,8 +625,13 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
         panelHeight > 0
           ? window.innerHeight - panelHeight - viewportPadding
           : window.innerHeight - viewportPadding;
-      const top = Math.max(viewportPadding, Math.min(rect.bottom + 6, maxTop));
-      const left = Math.max(viewportPadding, Math.min(preferredLeft, maxLeft));
+      const above = rect.top - panelHeight - 6;
+      const preferredTop = centered && above >= viewportPadding ? above : rect.bottom + 6;
+      const top = Math.max(viewportPadding, Math.min(preferredTop, maxTop));
+      // Tooltip motion translates by half its width around the center point.
+      const left =
+        Math.max(viewportPadding, Math.min(preferredLeft, maxLeft)) +
+        (centered ? panelWidth / 2 : 0);
       const inDialog = Boolean(anchor.closest("dialog, [role='dialog'], [role='alertdialog']"));
       setPosition((current) =>
         current?.top === top && current.left === left && current.inDialog === inDialog
@@ -590,8 +652,15 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
       window.removeEventListener("scroll", updatePosition, true);
       window.removeEventListener("resize", updatePosition);
     };
-  }, [open, anchorRef, align]);
+  }, [open, anchorRef, panelRef, align]);
 
+  return position;
+}
+
+export function BodyPortalPopover(props: BodyPortalPopoverProps) {
+  const { anchorRef, open, onClose, ariaLabel, id, focusOnOpen, align = "end", children } = props;
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const position = usePortalPosition(open, anchorRef, panelRef, align);
   const positioned = position !== null;
   useLayoutEffect(() => {
     if (open && positioned && focusOnOpen) panelRef.current?.focus({ preventScroll: true });

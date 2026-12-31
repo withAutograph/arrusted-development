@@ -5,6 +5,7 @@ import {
   useId,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
   type UIEvent,
@@ -145,6 +146,8 @@ export type DataTableProps<Row extends object = DataTableRow> = {
   getRowId?: (row: Row) => string;
   selectedRowId?: string;
   onRowSelect?: (rowId: string, row: Row) => void;
+  /** Highlight a keyed data row on pointer entry or focus. Both arguments are null on exit. */
+  onRowHover?: (rowId: string | null, row: Row | null) => void;
   selectionLabel?: string;
   className?: string;
 };
@@ -497,6 +500,7 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
     getRowId,
     selectedRowId,
     onRowSelect,
+    onRowHover,
     selectionLabel,
     className,
   } = props;
@@ -547,6 +551,7 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
     });
   }, [groups, sortColumn, sort?.direction, locale]);
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const hoverRow = useRowHighlight(onRowHover, keyedInputRows);
   const toggleGroup = (id: string) => {
     setCollapsedGroups((current) => {
       const next = new Set(current);
@@ -870,9 +875,14 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
                         const selectionTargetLabel = isLinkValue(firstCell)
                           ? firstCell.label
                           : String(firstCell ?? startIndex + rowIndex + 1);
+                        // A subtotal replacing a detail row must not inherit its focus or hover.
+                        const subtotal = isGroupRow?.(row);
                         return (
                           <tr
-                            key={key}
+                            key={subtotal ? `subtotal:${key}` : key}
+                            {...(onRowHover && id !== undefined && !subtotal
+                              ? hoverRow(id, row)
+                              : undefined)}
                             data-selected={isSelected ? "true" : undefined}
                             className={cx(
                               "group/row",
@@ -1101,6 +1111,70 @@ function SortButton(props: {
   );
 }
 
+// The last input to enter wins. Leaving restores a still-focused or hovered
+// row without moving focus or changing selection.
+function useRowHighlight<Row extends object>(
+  notify: DataTableProps<Row>["onRowHover"],
+  rows: readonly KeyedRow<Row>[],
+) {
+  type Entry = { id: string; element: HTMLTableRowElement };
+  const pointer = useRef<Entry | null>(null);
+  const focus = useRef<Entry | null>(null);
+  const active = useRef<string | null>(null);
+  const latestNotify = useRef(notify);
+  function report(entry: Entry | null, row?: Row) {
+    const id = entry?.id ?? null;
+    if (active.current === id) return;
+    active.current = id;
+    // When restoring focus after a refresh, use the current version of the row.
+    const current = row ?? (id === null ? undefined : rows.find((item) => item.id === id)?.row);
+    notify?.(current ? id : null, current ?? null);
+  }
+
+  // Removing a row (including collapsing a group) doesn't fire leave or blur.
+  useLayoutEffect(() => {
+    latestNotify.current = notify;
+    if (pointer.current && !pointer.current.element.isConnected) pointer.current = null;
+    if (focus.current && !focus.current.element.contains(document.activeElement))
+      focus.current = null;
+    if (active.current !== pointer.current?.id && active.current !== focus.current?.id) {
+      report(pointer.current ?? focus.current);
+    }
+  });
+
+  useLayoutEffect(() => {
+    return () => {
+      if (active.current !== null) latestNotify.current?.(null, null);
+    };
+  }, []);
+
+  return (id: string, row: Row): React.HTMLAttributes<HTMLTableRowElement> => ({
+    onPointerEnter(event) {
+      if (event.pointerType === "touch") return;
+      pointer.current = { id, element: event.currentTarget };
+      report(pointer.current, row);
+    },
+    onPointerLeave(event) {
+      if (pointer.current?.id !== id) return;
+      pointer.current = null;
+      report(focus.current);
+    },
+    onFocus(event) {
+      if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))
+        return;
+      focus.current = { id, element: event.currentTarget };
+      report(focus.current, row);
+    },
+    onBlur(event) {
+      if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))
+        return;
+      if (focus.current?.id !== id) return;
+      focus.current = null;
+      report(pointer.current);
+    },
+  });
+}
+
 /** Renders a validated `data_table` spec. */
 export function DataTableComposition(props: {
   spec: CompositionSpec<"data_table", DataTableSpec>;
@@ -1108,6 +1182,7 @@ export function DataTableComposition(props: {
   getRowId?: (row: DataTableRow) => string;
   selectedRowId?: string;
   onRowSelect?: (rowId: string, row: DataTableRow) => void;
+  onRowHover?: DataTableProps["onRowHover"];
   selectionLabel?: string;
 }) {
   const { spec } = props;
@@ -1133,6 +1208,7 @@ export function DataTableComposition(props: {
       getRowId={props.getRowId}
       selectedRowId={props.selectedRowId}
       onRowSelect={props.onRowSelect}
+      onRowHover={props.onRowHover}
       selectionLabel={props.selectionLabel}
     />
   );
