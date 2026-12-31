@@ -109,7 +109,7 @@ manifest: #AppManifest & {
   model. An optional project on an unassigned task cannot serve as the
   `member_of` field. Use a separate intake model or a designated project
   if unassigned work needs its own access rules.
-- **Revoke.** Delete the membership and publish the change. Each operation
+- **Grant or revoke.** Publish a membership creation or deletion. Each operation
   checks published membership on the current **UTC date**, even when
   viewing history. For access changes effective today, use the UTC date
   explicitly when the app's day differs. Other grants still apply.

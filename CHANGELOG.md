@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.4] — 2026-12-31
+
+### Upgrading from 0.4.3
+- [Compile and migrate on a database copy](packages/arrusted/arrusted/README.md#upgrading-from-043-to-044) to install the history fix. Refresh your app's bundled guides with `bunx arrusted skills refresh`.
+
+### Added
+- Link table rows to charts on hover and focus, calculate subtotals and sort groups by them.
+- Validate suggested filters and prefill editable forms. The bundled guides show how to ask an agent about a calculated cell using a record discussion.
+
+### Fixed
+- Read permitted history across deletion and restoration under ownership and membership grants.
+- Show tooltips outside scrolling tables and let Escape dismiss the tooltip first.
+- Parse pasted boolean values consistently in custom grids. Agent tools report staged creations and deletions and explain history limits.
+
 ## [0.4.3] — 2026-12-30
 
 ### Upgrading from 0.4.2

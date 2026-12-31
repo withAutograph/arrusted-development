@@ -1694,6 +1694,23 @@ begin
       (%s) many_relations,
       (%s) availability,
       v.tombstones_record, v.untombstones_record,
+      -- A deletion has no stored policy fields. Resolve its image at publication
+      -- order, independently of the requested window and any later backfills.
+      case when $10 and v.tombstones_record then (
+        select kernel_policy_row_values(to_jsonb(prior), $7)
+        from %I prior
+        join change_set pcs on pcs.id = prior.change_set_id
+          and pcs.app_id = prior.app_id and pcs.customer_id = prior.customer_id
+        where prior.app_id = v.app_id and prior.customer_id = v.customer_id
+          and prior.record_id = v.record_id and prior.effective_start <= v.effective_start
+          %s
+          and not prior.tombstones_record
+          and kernel_draft_visible_at_order(prior.stage, pcs.status, pcs.applied_order,
+            selected.causal_order, pcs.id, pcs.app_id, pcs.customer_id)
+        order by prior.effective_start desc, prior.untombstones_record desc,
+          pcs.applied_order desc, prior.id desc
+        limit 1
+      ) end deletion_policy_values,
       event_cs.actor_id, event_cs.source_kind, event_cs.source_ref, event_cs.notes,
       event_cs.applied_at change_set_applied_at
     from selected_snapshots selected
@@ -1717,10 +1734,11 @@ begin
       selected.causal_order, v.tombstones_record, v.untombstones_record, v.id
     $query$,
     version_table,version_filter,values_expression,many_expression,availability_expression,
+    version_table,case when model_json->>'kind' = 'lookup' then 'and prior.model_id = v.model_id' else '' end,
     version_table,version_filter
   );
   for history_row in execute query_sql using record_id, app_id, customer_id, requested_stages, requested_as_of,
-    case when changes_only then null::bigint else requested_limit end,model_json,schema_json,changes_only loop
+    case when changes_only then null::bigint else requested_limit end,model_json,schema_json,changes_only,policy_declared loop
     if history_row.event_schema is null then
       raise exception 'schema_drift: change_set|change_set `%` pins missing schema revision `%`', history_row.change_set_id, history_row.event_schema_revision_id;
     end if;
@@ -1728,10 +1746,11 @@ begin
     history_allow_actor_id := not policy_declared;
     history_allow_notes := not policy_declared;
     if policy_declared then
-      history_record_values := coalesce(history_row.values, '{}'::jsonb)
+      history_record_values := coalesce(history_row.deletion_policy_values,
+        coalesce(history_row.values, '{}'::jsonb)
         || coalesce(history_row.custom_values, '{}'::jsonb)
         || coalesce(history_row.many_relations, '{}'::jsonb)
-        || jsonb_build_object('$id', record_id);
+        || jsonb_build_object('$id', record_id));
       if not kernel_policy_grants_record_allowed(
         history_grants, history_required_fields, history_record_values
       ) then

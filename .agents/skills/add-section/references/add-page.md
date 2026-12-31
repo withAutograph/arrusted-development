@@ -46,14 +46,14 @@ async function ask(session: CanvasSession, itemId: string, question: string) {
   const opened = await session.threadOpen(threadId, {
     model_id: "item", record_id: itemId,
   });
-  if (!opened.ok) return opened;
+  if (!opened.ok) return { ...opened, threadId };
   const sent = await session.threadReply(threadId, question);
   return { ...sent, threadId };
 }
 ```
 
-Keep the thread ID even on a failed reply. Refresh before retrying in that
-thread. Use `session.threads`, `ThreadPin` and `ThreadPopover` beside the
+The discussion belongs to the record. Keep the thread ID if opening or
+replying fails. Refresh and check for the thread and message before retrying. Use `session.threads`, `ThreadPin` and `ThreadPopover` beside the
 original cell, keyed in your page by record, metric and period. The anchor
 alone cannot distinguish September from August. Opening a thread does not
 launch an agent. Point a connected agent at the same session. It can read

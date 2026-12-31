@@ -8,6 +8,9 @@
 
 ## Current State
 
+The [0.4.4 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-043-to-044)
+cover the updated history operation and report examples.
+
 The [0.4.3 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-042-to-043)
 cover native form validation and the refreshed app guides.
 
