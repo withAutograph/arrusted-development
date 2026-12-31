@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { DataDefinition, DataModel } from "@autograph/generated-app-runtime/data";
 import {
   readLabelRows,
+  identifyingFieldsOf,
+  titleFieldOf,
   createLabelIndex,
   type LabelIndex,
 } from "@autograph/work-session-tools/labels";
@@ -45,6 +47,48 @@ export async function listLabelRecords(
     (input) => client.data.list(model.id, input),
     (error) => kernelErrorCode(error) === "authorization_denied",
   );
+}
+
+/** Search each label column separately. Requiring access to every column
+ * in a single search would hide otherwise readable title matches. */
+export async function listPickerPage(
+  client: CanvasClient,
+  model: DataModel,
+  text: string,
+  page: Pick<CanvasListInput, "asOf" | "work" | "offset"> & { limit: number },
+) {
+  const title = titleFieldOf(model);
+  const query = text.trim();
+  const orderBy = title ? [{ field: title.name, direction: "asc" as const }] : undefined;
+  let hasMore: boolean | undefined;
+  const denied = (error: unknown) => kernelErrorCode(error) === "authorization_denied";
+  const records = await readLabelRows(
+    model,
+    { ...page, orderBy, ...(query && title ? { search: { query, fields: [title.name] } } : {}) },
+    async (input) => {
+      const rows = await client.data.list(model.id, input);
+      if (!input.search) return rows;
+      // Each field advances by one page, even when their hits overlap.
+      hasMore = rows.length === page.limit;
+      const matches = new Map(rows.map((row) => [row.id, row]));
+      for (const field of identifyingFieldsOf(model)) {
+        if (field.type !== "text" || field.storage === "custom") continue;
+        try {
+          const extra = await client.data.list(model.id, {
+            ...input,
+            search: { query, fields: [field.name] },
+          });
+          if (extra.length === page.limit) hasMore = true;
+          for (const row of extra) matches.set(row.id, row);
+        } catch (error) {
+          if (!denied(error)) throw error;
+        }
+      }
+      return [...matches.values()];
+    },
+    denied,
+  );
+  return { records, hasMore: hasMore ?? records.length === page.limit };
 }
 
 /**
