@@ -458,7 +458,13 @@ export function buildSchemaColumnDef(
       editable,
       cellEditor: "agCheckboxCellEditor",
       valueGetter: ctx.fieldGetter(field.id),
-      valueSetter: setBoolean,
+      valueSetter: (params) => {
+        const value: unknown = params.newValue;
+        if (value == null || typeof value === "boolean") return setBoolean(params);
+        if (typeof value !== "string") return false;
+        const parsed = parsePastedBoolean(value);
+        return parsed !== undefined && setBoolean({ ...params, newValue: parsed });
+      },
       cellClassRules: { ...ctx.dirtyCellClassRules, ...ctx.invalidCellClassRules },
       cellRenderer,
     };

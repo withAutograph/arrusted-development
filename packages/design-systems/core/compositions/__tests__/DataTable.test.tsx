@@ -1173,7 +1173,7 @@ it("sorts groups by calculated ratios or standard totals while keeping missing v
   render(
     <DataTable
       columns={[
-        { id: "team", label: "Team" },
+        { id: "team", label: "Team", sortable: true },
         { id: "won", label: "Wins", sortable: true },
         { id: "rate", label: "Rate", format: "percent", decimals: 1, sortable: true },
       ]}
@@ -1206,5 +1206,9 @@ it("sorts groups by calculated ratios or standard totals while keeping missing v
   expect(large).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(screen.getByRole("button", { name: "Wins" }));
   expect(order()).toEqual(["Empty", "Small", "Large"]);
+  expect(screen.getByText("Sorted groups and rows by Wins, ascending")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Team" }));
+  expect(order()).toEqual(["Empty", "Small", "Large"]);
+  expect(screen.getByText("Sorted within groups by Team, ascending")).toBeInTheDocument();
   expect(large.closest("tr")).toHaveTextContent("53.8%");
 });

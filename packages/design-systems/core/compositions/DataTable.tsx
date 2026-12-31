@@ -547,13 +547,17 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
         : groupDataTableRows(keyedInputRows, groupBy, isGroupRow, groupAggregates),
     [keyedInputRows, groupBy, isGroupRow, groupAggregates, columns.length],
   );
+  const sortSubtotals =
+    sortGroupsBySubtotal &&
+    sortColumn !== undefined &&
+    groups.some(({ group }) => group?.totals && Object.hasOwn(group.totals, sortColumn.id));
   const sortedGroups = useMemo(() => {
     const collator = sortColumn
       ? new Intl.Collator(locale, { numeric: true, sensitivity: "base" })
       : undefined;
     const direction = sort?.direction ?? "ascending";
     const ordered =
-      sortGroupsBySubtotal && sortColumn && collator
+      sortSubtotals && sortColumn && collator
         ? sortByValue(
             groups,
             ({ group }) => {
@@ -585,7 +589,7 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
             : rows,
       };
     });
-  }, [groups, sortColumn, sort?.direction, locale, sortGroupsBySubtotal]);
+  }, [groups, sortColumn, sort?.direction, locale, sortSubtotals]);
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const hoverRow = useRowHighlight(onRowHover, keyedInputRows);
   const toggleGroup = (id: string) => {
@@ -717,7 +721,7 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
   const hasDescription = description !== undefined && description !== null && description !== "";
   const isFormattedTable = columns.some((column) => Boolean(column.format));
   const sortLabel = sortColumn
-    ? `Sorted${groupBy === undefined ? "" : sortGroupsBySubtotal ? " groups and rows" : " within groups"} by ${sortColumn.label}, ${sort?.direction}`
+    ? `Sorted${groupBy === undefined ? "" : sortSubtotals ? " groups and rows" : " within groups"} by ${sortColumn.label}, ${sort?.direction}`
     : "";
   const hasRichEmpty = Boolean(emptyState || emptyTitle || emptyDescription);
   const totalColSpan = Math.max(1, columns.length + (selectable ? 1 : 0));
