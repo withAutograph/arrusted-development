@@ -101,8 +101,8 @@ manifest: #AppManifest & {
 ```
 
 - **Create and enroll.** A trusted manager can create a project and its
-  membership together under independent grants. Set `user_id` to the
-  authenticated actor ID. The new member needs the `member` role as well.
+  membership together under independent grants. Set `user_id` to the actor ID of the
+  person joining the project. That person also needs the `member` role.
   Membership cannot authorize its own creation or another write in that
   operation. Publish it before relying on it to create tasks.
 - **Check access.** Both relations must be required and point to the same

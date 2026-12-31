@@ -138,8 +138,9 @@ For project access, give the task grant a record predicate such as:
 record: {kind: "member_of", field: "project", membership_model: "project_member", membership_field: "project", actor_field: "user_id"}
 ```
 
-Both project links must be required relations to the same model. Store the
-authenticated actor ID in a required text field. For the project itself,
+Both project links must be required relations to the same model. In the required
+text field `user_id`, store the actor ID of the person joining the project.
+That person also needs the `member` role. For the project itself,
 use a separate grant with `field: "$id"`. A trusted manager needs independent
 rights to create the project and enroll its members. The next operation
 checks published membership effective on the current UTC date, even on
