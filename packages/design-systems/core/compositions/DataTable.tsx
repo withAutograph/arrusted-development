@@ -1121,6 +1121,7 @@ function useRowHighlight<Row extends object>(
   const pointer = useRef<Entry | null>(null);
   const focus = useRef<Entry | null>(null);
   const active = useRef<string | null>(null);
+  const latestNotify = useRef(notify);
   function report(entry: Entry | null, row?: Row) {
     const id = entry?.id ?? null;
     if (active.current === id) return;
@@ -1132,6 +1133,7 @@ function useRowHighlight<Row extends object>(
 
   // Removing a row (including collapsing a group) doesn't fire leave or blur.
   useLayoutEffect(() => {
+    latestNotify.current = notify;
     if (pointer.current && !pointer.current.element.isConnected) pointer.current = null;
     if (focus.current && !focus.current.element.contains(document.activeElement))
       focus.current = null;
@@ -1139,6 +1141,12 @@ function useRowHighlight<Row extends object>(
       report(pointer.current ?? focus.current);
     }
   });
+
+  useLayoutEffect(() => {
+    return () => {
+      if (active.current !== null) latestNotify.current?.(null, null);
+    };
+  }, []);
 
   return (id: string, row: Row): React.HTMLAttributes<HTMLTableRowElement> => ({
     onPointerEnter(event) {

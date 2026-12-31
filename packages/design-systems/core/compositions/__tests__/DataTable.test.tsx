@@ -1148,3 +1148,15 @@ it("highlights only detail rows and clears on group collapse", () => {
   fireEvent.click(group);
   expect(onRowHover).toHaveBeenLastCalledWith(null, null);
 });
+
+it("clears a linked chart when the highlighted table unmounts", () => {
+  const initial = vi.fn();
+  const latest = vi.fn();
+  const { rerender, unmount } = render(<DataTable {...config} onRowHover={initial} />);
+  fireEvent.pointerOver(screen.getByText("Item Alpha"));
+  rerender(<DataTable {...config} onRowHover={latest} />);
+  expect(initial.mock.calls).toEqual([["a", config.rows[0]]]);
+  expect(latest).not.toHaveBeenCalled();
+  unmount();
+  expect(latest.mock.calls).toEqual([[null, null]]);
+});
