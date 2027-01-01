@@ -6,6 +6,13 @@ import {
 } from "../../../../engines/format/spec-primitives";
 import type { DataTableFilter } from "../DataTable";
 
+export type FilterMatch = "all" | "any";
+
+export function validateFilterMatch(value: unknown): FilterMatch {
+  if (value !== "all" && value !== "any") throw new Error("filterMatch must be all or any");
+  return value;
+}
+
 export type FilterField = {
   id: string;
   label: string;
@@ -121,7 +128,7 @@ function validateFilterList(
 ): DataTableFilter[] {
   if (!Array.isArray(value)) throw new Error(`${path} must be an array`);
   requireMaximumLength(value, MAX_FILTERS, path);
-  // Every condition is combined with AND. Repeated fields allow numeric ranges.
+  // Preserve repeated fields, including both ends of a numeric range.
   return Array.from(value, (item, index) =>
     validateFilterEntry(item, `${path}[${index}]`, fieldById),
   );

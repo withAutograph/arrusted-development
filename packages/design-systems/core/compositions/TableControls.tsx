@@ -201,6 +201,8 @@ export function TableControls(props: TableControlsProps) {
           fields={props.fields}
           filters={props.filters}
           onFiltersChange={props.onFiltersChange}
+          filterMatch={props.filterMatch}
+          onFilterMatchChange={props.onFilterMatchChange}
           valueOptions={props.valueOptions}
           valueFormatters={props.valueFormatters}
         />

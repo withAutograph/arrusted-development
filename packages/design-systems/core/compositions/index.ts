@@ -21,6 +21,7 @@ export * from "./SchemaForm.validation";
 export * from "./spec";
 export * from "./StepRail";
 export * from "./StepRail.validation";
+export * from "./SuggestionInputs";
 export * from "./TableControls";
 export * from "./TableView";
 export * from "./TableViewManager";

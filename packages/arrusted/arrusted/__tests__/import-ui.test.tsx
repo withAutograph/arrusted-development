@@ -1117,6 +1117,7 @@ describe("DataImporter UI", () => {
     await waitFor(() => expect(onPreview).toHaveBeenCalledOnce());
     expect(onPreview.mock.calls[0]?.[0].mapping.effectiveStartColumn).toBe("renamed_date");
 
+    await waitFor(() => expect(select.disabled).toBe(false));
     fireEvent.change(select, { target: { value: "" } });
     expect(select.value).toBe("");
   });

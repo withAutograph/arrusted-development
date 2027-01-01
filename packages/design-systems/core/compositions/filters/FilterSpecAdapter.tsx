@@ -7,6 +7,8 @@ import { optionalString, requireObject } from "../spec";
 import {
   formatFilterSummary,
   validateFilterFields,
+  validateFilterMatch,
+  type FilterMatch,
   validateFiltersForFields,
   type FilterField,
 } from "./filter-contract";
@@ -16,16 +18,24 @@ export type FilterSpec = {
   fields: FilterField[];
   filters: DataTableFilter[];
   ariaLabel?: string;
+  filterMatch?: FilterMatch;
 };
 
 export function validateFilterSpec(value: unknown): FilterSpec {
   const object = requireObject(value, "filter_summary.config");
-  rejectUnknownKeys(object, new Set(["fields", "filters", "ariaLabel"]), "filter_summary.config");
+  rejectUnknownKeys(
+    object,
+    new Set(["fields", "filters", "filterMatch", "ariaLabel"]),
+    "filter_summary.config",
+  );
   const fields = validateFilterFields(object.fields);
   const filters = validateFiltersForFields(object.filters, fields);
   return {
     fields,
     filters,
+    ...(object.filterMatch === undefined
+      ? {}
+      : { filterMatch: validateFilterMatch(object.filterMatch) }),
     ariaLabel: optionalString(object.ariaLabel, "filter_summary.ariaLabel"),
   };
 }
@@ -42,7 +52,9 @@ export function FilterSpecComposition(props: {
       </p>
       {filters.length > 1 ? (
         <p className="m-0 text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
-          All conditions must match.
+          {props.spec.config.filterMatch === "any"
+            ? "Any condition can match."
+            : "All conditions must match."}
         </p>
       ) : null}
       {filters.length ? (
@@ -79,6 +91,7 @@ export function FilterSpecAdapter(props: {
       <FilterToolbar
         fields={spec.fields}
         filters={spec.filters}
+        filterMatch={spec.filterMatch}
         onFiltersChange={props.onFiltersChange}
       />
     </section>

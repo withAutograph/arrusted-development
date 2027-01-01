@@ -6,10 +6,15 @@ import {
   requireString,
 } from "../../../engines/format/spec-primitives";
 import type { DataTableFilter, DataTableSort } from "./DataTable";
-import { validateStandaloneFilters } from "./filters/filter-contract";
+import {
+  validateFilterMatch,
+  validateStandaloneFilters,
+  type FilterMatch,
+} from "./filters/filter-contract";
 
 export type TableViewState = {
   filters: DataTableFilter[];
+  filterMatch?: FilterMatch;
   sort: DataTableSort | null;
   visibleColumnIds: string[];
 };
@@ -38,9 +43,12 @@ const MAX_STORED_BYTES = 100_000;
 
 export function validateTableViewState(value: unknown): TableViewState {
   const object = requireObject(value, "table_view.state");
-  rejectUnknownKeys(object, ["filters", "sort", "visibleColumnIds"], "table_view.state");
+  rejectUnknownKeys(
+    object,
+    ["filters", "filterMatch", "sort", "visibleColumnIds"],
+    "table_view.state",
+  );
   const filters = validateStandaloneFilters(object.filters, "table_view.state.filters");
-  // Preserve condition order and repeated fields. Consumers combine them with AND.
   const visibleColumnIds = requireArray(
     object.visibleColumnIds,
     "table_view.state.visibleColumnIds",
@@ -49,6 +57,9 @@ export function validateTableViewState(value: unknown): TableViewState {
   assertUniqueValues(visibleColumnIds, "table_view.state.visibleColumnIds");
   return {
     filters,
+    ...(object.filterMatch === undefined
+      ? {}
+      : { filterMatch: validateFilterMatch(object.filterMatch) }),
     sort: object.sort === null ? null : validateSort(object.sort),
     visibleColumnIds,
   };

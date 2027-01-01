@@ -18,6 +18,7 @@ import {
   validateFilterFields,
   validateFiltersForFields,
   type FilterField,
+  type FilterMatch,
   type NumericFilterFormatter,
 } from "./filters/filter-contract";
 import { TableControls, type TableControlsProps } from "./TableControls";
@@ -65,6 +66,8 @@ export type OperationalDataTableProps = {
   sort: DataTableSort | null;
   onSortChange: (sort: DataTableSort | null) => void;
   filters: readonly DataTableFilter[];
+  filterMatch?: FilterMatch;
+  onFilterMatchChange?: (match: FilterMatch) => void;
   onFiltersChange: (filters: DataTableFilter[]) => void;
   visibleColumnIds: readonly string[];
   onVisibleColumnIdsChange: (columnIds: string[]) => void;
@@ -143,6 +146,12 @@ export function OperationalDataTable(props: OperationalDataTableProps) {
     ? (filterFieldById.get(props.sort.columnId)?.type ??
       columnById.get(props.sort.columnId)?.filterType)
     : undefined;
+  const matchesFilters = (row: OperationalDataTableRow) => {
+    if (!props.filters.length) return true;
+    const matches = (filter: DataTableFilter) =>
+      rowMatchesFilter(row, filter, filterFieldById.get(filter.columnId)?.type);
+    return props.filterMatch === "any" ? props.filters.some(matches) : props.filters.every(matches);
+  };
   const displayedRows = validationError
     ? []
     : filteringMode === "manual"
@@ -154,9 +163,7 @@ export function OperationalDataTable(props: OperationalDataTableProps) {
                 searchableColumnIds.some(
                   (id) => columnById.has(id) && rowMatchesSearch(row, id, query),
                 )) &&
-              props.filters.every((filter) =>
-                rowMatchesFilter(row, filter, filterFieldById.get(filter.columnId)?.type),
-              ),
+              matchesFilters(row),
           ),
           props.sort,
           sortedFieldType === "decimal",
@@ -184,6 +191,8 @@ export function OperationalDataTable(props: OperationalDataTableProps) {
         fields={filterFields}
         filters={props.filters}
         onFiltersChange={props.onFiltersChange}
+        filterMatch={props.filterMatch}
+        onFilterMatchChange={props.onFilterMatchChange}
         valueOptions={valueOptions}
         valueFormatters={valueFormatters}
         columns={props.columns}

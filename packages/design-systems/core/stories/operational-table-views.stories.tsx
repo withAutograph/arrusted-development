@@ -58,6 +58,8 @@ function OperationalTableViewsStory() {
         sort={state.sort as DataTableSort | null}
         onSortChange={(sort) => setState((current) => ({ ...current, sort }))}
         filters={state.filters as DataTableFilter[]}
+        filterMatch={state.filterMatch}
+        onFilterMatchChange={(filterMatch) => setState((current) => ({ ...current, filterMatch }))}
         onFiltersChange={(filters) => setState((current) => ({ ...current, filters }))}
         visibleColumnIds={state.visibleColumnIds}
         onVisibleColumnIdsChange={(visibleColumnIds) =>
