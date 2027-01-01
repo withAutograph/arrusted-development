@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.4.5] — 2026-12-31
+## [0.4.5] — 2027-01-01
 
 ### Upgrading from 0.4.4
 - [Check saved view readers and refresh the app guides](packages/arrusted/arrusted/README.md#upgrading-from-044-to-045). No database migration is required.

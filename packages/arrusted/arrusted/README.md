@@ -722,7 +722,9 @@ allowed fields. Changing the key or editing the text cancels pending results.
   For “over 200 and under 400 pages”, return two conditions on `pages` using
   `greater_than` and `less_than` with numeric values. Match all (AND) is the
   default. Match any (OR) applies across the list. Provide `valueOptions`
-  for editable choices from permitted rows. Use `in` for alternatives
+  for editable choices from permitted rows. Pass the same `valueFormatters`
+  map to the preview and toolbar to display units consistently. Apply
+  keeps the underlying values. Use `in` for alternatives
   within a field. Ask for clarification if a request needs nested groups.
   Apply replaces just the conditions and match choice. An empty list clears
   filters. Search still applies to the result. In manual mode the host must

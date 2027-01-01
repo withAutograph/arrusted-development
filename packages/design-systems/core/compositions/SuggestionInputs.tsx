@@ -22,7 +22,7 @@ type SuggestionInputProps = {
   suggest: (text: string, signal: AbortSignal) => Promise<unknown>;
 };
 
-type FilterProposal = { filters: DataTableFilter[]; filterMatch: FilterMatch };
+export type FilterProposal = { filters: DataTableFilter[]; filterMatch: FilterMatch };
 
 // Cancel on every keystroke, including while waiting to send the next request.
 // A provider can ignore AbortSignal, so check it again before delivering results.
@@ -61,14 +61,15 @@ function useSuggestionInput(props: SuggestionInputProps) {
   return { text, status, edit, request };
 }
 
+export type FilterSuggestionInputProps = SuggestionInputProps & {
+  fields: readonly FilterField[];
+  valueOptions?: FilterToolbarProps["valueOptions"];
+  valueFormatters?: FilterToolbarProps["valueFormatters"];
+  onApply: (proposal: FilterProposal) => void;
+};
+
 /** Key by view to discard an in-flight preview when switching contexts. */
-export function FilterSuggestionInput(
-  props: SuggestionInputProps & {
-    fields: readonly FilterField[];
-    valueOptions?: FilterToolbarProps["valueOptions"];
-    onApply: (proposal: FilterProposal) => void;
-  },
-) {
+export function FilterSuggestionInput(props: FilterSuggestionInputProps) {
   const input = useSuggestionInput(props);
   const [preview, setPreview] = useState<FilterProposal | null>(null);
 
@@ -116,6 +117,7 @@ export function FilterSuggestionInput(
           <FilterToolbar
             fields={props.fields}
             valueOptions={props.valueOptions}
+            valueFormatters={props.valueFormatters}
             filters={preview.filters}
             filterMatch={preview.filterMatch}
             onFiltersChange={(filters) => setPreview({ ...preview, filters })}
@@ -139,13 +141,13 @@ export function FilterSuggestionInput(
   );
 }
 
+export type RecordEntryInputProps = SuggestionInputProps & {
+  template: SchemaFormSpec;
+  onStage: (records: SchemaFormSpec[]) => void;
+};
+
 /** Key by destination. Append the whole batch to the app's editable buffer. */
-export function RecordEntryInput(
-  props: SuggestionInputProps & {
-    template: SchemaFormSpec;
-    onStage: (records: SchemaFormSpec[]) => void;
-  },
-) {
+export function RecordEntryInput(props: RecordEntryInputProps) {
   const input = useSuggestionInput(props);
   const pending = input.status === "pending";
   function stage() {

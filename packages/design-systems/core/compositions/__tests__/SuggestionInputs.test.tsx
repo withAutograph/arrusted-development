@@ -184,3 +184,26 @@ it("lets a person replace a suggested one-of value with another authorized choic
     filterMatch: "all",
   });
 });
+
+it("formats a suggested price without changing the applied number", async () => {
+  const onApply = vi.fn();
+  const proposal = {
+    filters: [{ columnId: "price", operator: "less_than", value: 1250 }],
+    filterMatch: "all",
+  };
+  render(
+    <FilterSuggestionInput
+      label="Find books"
+      fields={[{ id: "price", type: "number", label: "Price" }]}
+      valueFormatters={new Map([["price", (cents) => `$${(Number(cents) / 100).toFixed(2)}`]])}
+      suggest={async () => proposal}
+      onApply={onApply}
+    />,
+  );
+  type("under $12.50");
+  await tick();
+  expect(screen.getByRole("button", { name: /^Price .*\$12\.50$/ })).toBeInTheDocument();
+  expect(onApply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(onApply).toHaveBeenCalledWith(proposal);
+});
