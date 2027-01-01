@@ -565,6 +565,13 @@ numeric subtotal. Text labels and missing totals sort last. Collapsing
 preserves selection and totals. For frequently updated reports, keep the
 rows and calculation function stable between renders when inputs are unchanged.
 
+For toolbar buttons in a client component, import `DataTableGroupActions`
+from `arrusted/ui` and create `const groups = useRef<DataTableGroupActions>(null)`.
+Pass `groupActionsRef={groups}` to `DataTable`. Call
+`groups.current?.collapseAll()` or `groups.current?.expandAll()` from the
+buttons. Only groups in the supplied rows change. Each heading still toggles
+independently.
+
 For a calculated subtotal, pass a function of the detail rows and group ID.
 Return numbers for numeric sorting and formatting. For example, compute the
 group conversion rate from totals so a small sample gets its proper weight.
