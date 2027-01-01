@@ -410,5 +410,11 @@ async function loadViews(adapter: TableViewAdapter) {
 }
 
 function tableViewStatesEqual(left: TableViewState, right: TableViewState) {
-  return JSON.stringify(left) === JSON.stringify(right);
+  const parts = (view: TableViewState) => [
+    view.filters,
+    view.filterMatch ?? "all",
+    view.sort,
+    view.visibleColumnIds,
+  ];
+  return JSON.stringify(parts(left)) === JSON.stringify(parts(right));
 }

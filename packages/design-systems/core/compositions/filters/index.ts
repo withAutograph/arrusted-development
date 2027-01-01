@@ -7,6 +7,7 @@ export {
   validateFiltersForFields,
   validateStandaloneFilters,
   type FilterField,
+  type FilterMatch,
   type FilterValueOption,
 } from "./filter-contract";
 export * from "./FilterSpecAdapter";

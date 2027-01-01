@@ -165,6 +165,35 @@ For a partial suggestion like `{ quantity: 3 }`, pass the current
 whole patch. Required and step checks still run on native submission. Never
 invoke submit to prefill. Recheck permissions and values on the server at Save.
 
+### Live text requests
+
+Use the packaged inputs below with app-owned async callbacks taking
+`(text, signal)`. Key by the current view, permissions and destination so
+old replies cannot affect a new context. Send only permitted fields.
+For filters return `{ filters, filterMatch: "all" | "any" }`. Preview chips
+are editable before Apply. Use one match choice for the list, preserve it
+with saved views and ask about unsupported nested logic. Manual queries
+must honor the same choice. For new records return an array of field
+patches on Enter or Stage. Render the staged forms with stable keys and
+individual edit and discard controls. Keep Save separate.
+
+```tsx
+<FilterSuggestionInput key={viewId} label="Describe a filter"
+  fields={fields} suggest={suggestFilters}
+  onApply={next => setView(current => ({ ...current, ...next }))} />
+<OperationalDataTable {...tableProps} filterFields={fields}
+  filters={view.filters} filterMatch={view.filterMatch}
+  onFiltersChange={filters => setView(current => ({ ...current, filters }))}
+  onFilterMatchChange={filterMatch => setView(current => ({ ...current, filterMatch }))} />
+
+<RecordEntryInput key={destinationId} label="Add records"
+  template={emptyForm} suggest={suggestRecords}
+  onStage={forms => {
+    const additions = forms.map(form => ({ id: crypto.randomUUID(), form }));
+    setDrafts(current => [...current, ...additions]);
+  }} />
+```
+
 ## Collect input
 
 Use `SchemaFormComposition` for a structured form. Pass a

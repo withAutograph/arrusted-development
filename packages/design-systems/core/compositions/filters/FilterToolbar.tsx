@@ -15,12 +15,15 @@ import {
   validateFilterFields,
   validateFiltersForFields,
   type FilterField,
+  type FilterMatch,
   type NumericFilterFormatter,
 } from "./filter-contract";
 
 export type FilterToolbarProps = {
   fields: readonly FilterField[];
   filters: readonly DataTableFilter[];
+  filterMatch?: FilterMatch;
+  onFilterMatchChange?: (match: FilterMatch) => void;
   onFiltersChange: (filters: DataTableFilter[]) => void;
   valueOptions?: Readonly<
     Record<string, readonly { value: string | number | boolean; label: string }[]>
@@ -195,9 +198,22 @@ export function FilterToolbar(props: FilterToolbarProps) {
         </span>
       ) : null}
       {props.filters.length >= 2 ? (
-        <span className="text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
-          Match all
-        </span>
+        props.onFilterMatchChange ? (
+          <Select
+            size="sm"
+            aria-label="Match conditions"
+            value={props.filterMatch ?? "all"}
+            options={[
+              { value: "all", label: "Match all" },
+              { value: "any", label: "Match any" },
+            ]}
+            onValueChange={(value) => props.onFilterMatchChange?.(value === "any" ? "any" : "all")}
+          />
+        ) : (
+          <span className="text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
+            {props.filterMatch === "any" ? "Match any" : "Match all"}
+          </span>
+        )
       ) : null}
       {props.filters
         .slice(0, showAllSummaries ? undefined : VISIBLE_SUMMARY_COUNT)
@@ -254,8 +270,8 @@ export function FilterToolbar(props: FilterToolbarProps) {
         </Button>
       ) : null}
       <span className="sr-only" aria-live="polite">
-        {props.filters.length} active {props.filters.length === 1 ? "filter" : "filters"}. All
-        conditions must match.
+        {props.filters.length} active {props.filters.length === 1 ? "filter" : "filters"}.{" "}
+        {props.filterMatch === "any" ? "Any condition can match." : "All conditions must match."}
       </span>
       {narrow ? (
         <Sheet open={open} title="Filter" width="min(20rem, calc(100vw - 2rem))" onClose={close}>
@@ -347,7 +363,7 @@ function FilterPanel(props: {
             />
           ) : (
             <p className="text-[length:var(--text-control-sm)] text-[var(--color-text-muted)]">
-              Choose a property to define a filter. All conditions must match.
+              Choose a property to define a filter.
             </p>
           )}
         </div>
