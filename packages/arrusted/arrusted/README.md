@@ -618,8 +618,9 @@ match the original strings, so choose enough precision to tell them apart.
 For a shared reporting date, pass an `AsOfDatePill` with `stepping` and
 `defaultGranularity="quarter"` as the `AppWorkspace` context. Keep the date
 and any shared granularity in the host. Pass `contextSummary` for the
-small-screen button. Steps stop at today unless you opt into future dates.
-Set `maxDate` to limit calendar picks too.
+small-screen button. From a future date, Previous steps back one period at a
+time. Next stops at today unless you set `allowFuture`. The `minDate` and
+`maxDate` bounds apply to both arrows and the calendar.
 
 Pair `Tabs` and `TabPanel` with the same `idPrefix` and pass the selected tab
 ID to `activeTabId`. Use `ExplainedValue` for an inline value with supporting

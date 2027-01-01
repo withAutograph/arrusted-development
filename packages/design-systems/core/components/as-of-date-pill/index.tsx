@@ -100,8 +100,8 @@ export type AsOfDatePillProps = {
   /** Adds buttons that move to the previous and next period end. */
   stepping?: boolean;
   /**
-   * Lets the step buttons pass `today()`. Defaults to false. The calendar can
-   * still choose a future date; use `maxDate` to limit both.
+   * Lets Next move past `today()`. Defaults to false. Previous can step back
+   * through future periods. Use `maxDate` to limit both arrows and the calendar.
    */
   allowFuture?: boolean;
   /** Replaces the quick picks above the calendar. An empty list removes them. */
@@ -175,7 +175,7 @@ export function AsOfDatePill(props: AsOfDatePillProps) {
     const from = toIsoDateString(current);
     const min = normalizeBoundDate(minDate);
     const max = normalizeBoundDate(maxDate);
-    const today = allowFuture ? undefined : resolveToday();
+    const today = direction === 1 && !allowFuture ? resolveToday() : undefined;
     const latest = today && (!max || today < max) ? today : max;
     if (min && latest && min > latest) return undefined;
     const target = clampISODateString(next, min, latest);

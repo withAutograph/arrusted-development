@@ -261,10 +261,11 @@ sheet. Controls used by one page stay in that page's `actions`.
 />
 ```
 
-Stepping stops at `today()` unless you set `allowFuture`. The calendar follows
-only `minDate` and `maxDate`. Set `fiscalYearEndMonth` (1 to 12) for a fiscal
-year that ends in another month. Use `periodEnd`, `stepPeriod` and `periodLabel`
-with the same options for a chart scrubber.
+Previous steps back through future periods. Next stops at `today()` unless you
+set `allowFuture`. Both arrows and the calendar respect `minDate` and `maxDate`.
+Set `fiscalYearEndMonth` (1 to 12) for a fiscal year that ends in another month.
+Use `periodEnd`, `stepPeriod` and `periodLabel` with the same options for a chart
+scrubber.
 
 `AppWorkspace` sets `--app-workspace-header-height` to its header's measured
 height. The header scrolls with the page by default. If the app makes it
