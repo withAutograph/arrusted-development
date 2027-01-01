@@ -3,11 +3,13 @@
 import {
   useCallback,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type Ref,
   type UIEvent,
 } from "react";
 
@@ -105,6 +107,11 @@ export type DataTableColumn<Row extends object = DataTableRow> = DataTableColumn
   renderCell?: (value: DataTableCellValue | undefined, row: Row) => ReactNode;
 };
 
+export type DataTableGroupActions = {
+  collapseAll(): void;
+  expandAll(): void;
+};
+
 export type DataTableProps<Row extends object = DataTableRow> = {
   columns: readonly DataTableColumn<Row>[];
   rows: readonly Row[];
@@ -116,6 +123,8 @@ export type DataTableProps<Row extends object = DataTableRow> = {
   isGroupRow?: (row: Row) => boolean;
   /** Group detail rows by a column's raw value or by a stable ID and display label. */
   groupBy?: string | ((row: Row) => { id: string; label: string });
+  /** Control the groups in the current rows from an external toolbar. */
+  groupActionsRef?: Ref<DataTableGroupActions>;
   /** Fixed definitions or app-computed totals from this group's detail rows only. */
   groupAggregates?:
     | Readonly<Record<string, DataTableFooterCell>>
@@ -597,6 +606,35 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
     });
   }, [groups, sortColumn, sort?.direction, locale, sortSubtotals]);
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  // A toolbar can store the handle in state. Refresh its targets without
+  // republishing the handle whenever the parent supplies new rows.
+  const currentGroups = useRef(groups);
+  useLayoutEffect(() => {
+    currentGroups.current = groups;
+  }, [groups]);
+  useImperativeHandle(
+    props.groupActionsRef,
+    () => {
+      function setAllCollapsed(collapsed: boolean) {
+        const targets = currentGroups.current;
+        setCollapsedGroups((current) => {
+          // Leave groups filtered out of the current rows alone.
+          const next = new Set(current);
+          for (const { group } of targets) {
+            if (!group) continue;
+            if (collapsed) next.add(group.id);
+            else next.delete(group.id);
+          }
+          return next.size === current.size ? current : next;
+        });
+      }
+      return {
+        collapseAll: () => setAllCollapsed(true),
+        expandAll: () => setAllCollapsed(false),
+      };
+    },
+    [],
+  );
   const hoverRow = useRowHighlight(onRowHover, keyedInputRows);
   const toggleGroup = (id: string) => {
     setCollapsedGroups((current) => {

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { createRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   DataTable,
@@ -10,6 +10,7 @@ import {
   OperationalDataTable,
   type DataTableColumn,
   type DataTableFilter,
+  type DataTableGroupActions,
   type DataTableProps,
   type DataTableSort,
   type DataTableSpec,
@@ -259,6 +260,92 @@ it("sorts only within groups and preserves detail totals when one or all groups 
   expect(screen.getByText("Apples")).toBeVisible();
   expect(screen.getByText("Carrots")).toBeVisible();
   expect(screen.getByText("$32.00")).toBeVisible();
+});
+
+it.each(["column", "callback"])(
+  "controls current %s groups without resetting sort",
+  async (mode) => {
+    const user = userEvent.setup();
+    const actions = createRef<DataTableGroupActions>();
+    const rows = [
+      { id: "a", item: "Apples", category: "Fruit", count: 9 },
+      { id: "b", item: "Carrots", category: "Vegetables", count: 3 },
+      { id: "c", item: "Pears", category: "Fruit", count: 2 },
+    ];
+    const table = (items: typeof rows) => (
+      <DataTable
+        rows={items}
+        columns={[
+          { id: "item", label: "Item" },
+          { id: "count", label: "Count", format: "number", sortable: true },
+        ]}
+        groupBy={
+          mode === "column"
+            ? "category"
+            : (row) => ({ id: `group-${row.category}`, label: row.category })
+        }
+        groupAggregates={{ count: { aggregate: "sum" } }}
+        groupActionsRef={actions}
+      />
+    );
+    const { rerender } = render(table(rows));
+    await user.click(screen.getByRole("button", { name: "Count" }));
+    const fruit = screen.getByRole("button", { name: "Fruit (2 rows)" });
+    const vegetables = screen.getByRole("button", { name: "Vegetables (1 row)" });
+    await user.click(vegetables);
+    act(() => actions.current!.collapseAll());
+    expect(fruit).toHaveAttribute("aria-expanded", "false");
+    expect(vegetables).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByRole("rowheader")).toHaveLength(2);
+    expect(screen.getByText("11")).toBeVisible();
+
+    fruit.focus();
+    await user.keyboard("{Enter}");
+    expect(fruit).toHaveAttribute("aria-expanded", "true");
+    expect(vegetables).toHaveAttribute("aria-expanded", "false");
+    act(() => actions.current!.expandAll());
+    expect(screen.getAllByRole("rowheader").map((header) => header.textContent)).toEqual([
+      "Fruit (2 rows)",
+      "Pears",
+      "Apples",
+      "Vegetables (1 row)",
+      "Carrots",
+    ]);
+    await user.keyboard(" ");
+    expect(fruit).toHaveAttribute("aria-expanded", "false");
+
+    rerender(table([rows[1]!]));
+    act(() => actions.current!.expandAll());
+    rerender(table(rows));
+    expect(screen.queryByText("Pears")).toBeNull();
+    expect(screen.getByText("Carrots")).toBeVisible();
+  },
+);
+
+it("keeps a toolbar's actions stable as the displayed groups change", () => {
+  function Report({ category }: { category: string }) {
+    const [actions, setActions] = useState<DataTableGroupActions | null>(null);
+    return (
+      <>
+        <button type="button" onClick={() => actions?.collapseAll()}>
+          Collapse all
+        </button>
+        <DataTable
+          columns={[{ id: "item", label: "Item" }]}
+          rows={[{ id: "a", item: "Apples", category }]}
+          groupBy="category"
+          groupActionsRef={setActions}
+        />
+      </>
+    );
+  }
+  const { rerender } = render(<Report category="Fruit" />);
+  rerender(<Report category="Produce" />);
+  fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+  expect(screen.getByRole("button", { name: "Produce (1 row)" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
 });
 
 it("keeps controlled selection and visible-row keyboard navigation across group collapse", async () => {

@@ -33,6 +33,9 @@ For a one-level report, pass detail rows to `DataTable` and set
 Use `groupAggregates={{ amount: { aggregate: "sum" } }}` for subtotals and
 `footer` for grand totals. Sorting orders rows within each group. Collapsing
 groups keeps subtotals and grand totals based on all supplied detail rows.
+For bulk controls, pass `groupActionsRef={groups}` with
+`const groups = useRef<DataTableGroupActions>(null)` and call
+`groups.current?.collapseAll()` or `groups.current?.expandAll()` from the toolbar.
 If the app supplies its own subtotal rows, use `isGroupRow` to exclude them
 from aggregates. Never present one page as the full total.
 
