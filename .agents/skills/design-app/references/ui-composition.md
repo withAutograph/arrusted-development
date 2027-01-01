@@ -197,6 +197,12 @@ individual edit and discard controls. Keep Save separate.
   }} />
 ```
 
+For **Submit via agent**, connect the corrected forms to one server-side
+agent run and one draft as described in the package guide. Recheck the
+session, allowed fields and app policy. Keep run identity server-owned.
+Plain human form saves do not carry agent credit automatically. Use Canvas
+for a shared session that tracks mixed contributions.
+
 ## Collect input
 
 Use `SchemaFormComposition` for a structured form. Pass a

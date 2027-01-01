@@ -4,7 +4,7 @@ Unified runtime, schema compiler CLI, authentication helpers, and UI components 
 
 ## Install
 
-This guide describes the 0.4.4 package. See [Upgrading from 0.4.3](#upgrading-from-043-to-044) for existing apps.
+This guide describes the 0.4.5 package. See [Upgrading from 0.4.4](#upgrading-from-044-to-045) for existing apps.
 
 You need
 
@@ -17,7 +17,7 @@ You need
 Start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
 
 ```bash
-bunx arrusted@0.4.4 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
+bunx arrusted@0.4.5 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
 ```
 
 It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`. Then follow [the first sign-in steps](#sign-in-as-the-first-approver).
@@ -735,6 +735,34 @@ allowed fields. Changing the key or editing the text cancels pending results.
   in before Save. Native form submission checks required fields and numeric
   steps. Validate again on the server. Staging never publishes.
 
+To send the corrected forms to Review, make the action explicit. For
+**Submit via agent**, authenticate the user on the server, check the app's
+agent policy and use the [agent run and draft flow](#typed-drafts--agent-runs).
+Keep the run ID on the server, validate the edited fields, then pass the
+remaining creates to one `apply({ mode: "draft", ... })`. Reuse the same
+record IDs, payload and request key on retry. Review shows “Submitted via
+agent”. A human write from a plain form does not infer agent involvement
+from the text. For a shared working buffer with mixed contributions, use Canvas.
+
+### Display related records
+
+Resolve the IDs on the page together using the same signed-in context and
+date. For example, given tasks with an optional project relation:
+
+```ts
+const ids = tasks.flatMap(task => task.project ? [task.project.value] : []);
+const names = await ops.project.labels({ ids, asOf });
+const rows = tasks.map(task => ({
+  ...task,
+  projectName: task.project ? names.get(task.project.value) ?? "Unavailable" : "Unassigned",
+}));
+```
+
+The map uses canonical record IDs and published values. Reads use the
+model's list permissions and include only readable identifying fields.
+A missing entry can mean the target is unavailable on this date or to this
+reader. A denied query can still fail. Never retry with a broader role.
+
 ## Opt-In Capabilities
 
 Starter `app/` ships lean and domain-only. Opt into additional capabilities only when an app needs them:
@@ -1074,6 +1102,15 @@ The helper uses the local calendar if called without a zone. Unconfigured
 starter browsers use their own day and server tools use UTC. An invalid
 zone throws instead of silently shifting a date. Explicit dates, saved
 sessions and audit timestamps are unchanged.
+
+## Upgrading from 0.4.4 to 0.4.5
+
+Install `arrusted@0.4.5` and run `bunx arrusted skills refresh`. No database
+migration is required for these changes. Existing saved filters match all
+conditions. If you share views across clients, update readers and any strict
+validators to accept optional `filterMatch` (`"all"` or `"any"`) before writing
+new views. Server-filtered tables must implement the same logic. Text search
+still applies to the result.
 
 ## Upgrading from 0.4.3 to 0.4.4
 

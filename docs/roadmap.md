@@ -8,6 +8,9 @@
 
 ## Current State
 
+The [0.4.5 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-044-to-045)
+cover saved filter settings and updated app guides.
+
 The [0.4.4 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-043-to-044)
 cover the updated history operation and report examples.
 

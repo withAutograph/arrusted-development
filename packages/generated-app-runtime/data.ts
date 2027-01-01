@@ -48,6 +48,7 @@ import type {
   VisibleRecord,
 } from "../contracts";
 export type { RecentActivityEntry, ReplacedDraftChangeSet };
+import { formatRecordLabel, readLabelRows } from "./record-labels";
 export { formatRecordLabel, labelFieldsOf, readLabelRows, titleFieldOf } from "./record-labels";
 
 export type FieldChange = FieldHistoryEntry & {
@@ -804,6 +805,8 @@ type ModelOperations<D extends DataDefinition, M extends DataModel> = {
   ): Promise<ReadResult<D, M, S> | null>;
   /** Filter and sort in PostgreSQL; deterministic offset pages have at most 100 rows. */
   list: ListOperation<D, M>;
+  /** Published titles and permitted identifying fields by record ID. Keys are canonical UUIDs. Missing records are omitted. */
+  labels(input: { ids: readonly string[]; asOf: string }): Promise<Map<string, string>>;
   /** Paginate all matching rows up to `maxRows` (default and max 10,000), using a repeatable-read snapshot when standalone or reusing an active `requestTransaction`; fails if exceeded instead of truncating. */
   listAll: ListAllOperation<D, M>;
   /** The whole input is inferred so an optional `groupBy` keeps `undefined` in its type. */
@@ -2290,6 +2293,15 @@ export function createDataClient<const D extends DataDefinition>(
       );
     },
   };
+  function readPages<T>(read: (db: DataSession) => Promise<T>): Promise<T> {
+    const activeCheck = (context as { [hasActiveTransaction]?: () => boolean })[
+      hasActiveTransaction
+    ];
+    const isActive = typeof activeCheck === "function" && activeCheck.call(context);
+    return !isActive && typeof context.readSnapshot === "function"
+      ? context.readSnapshot(read)
+      : context.transaction(read);
+  }
   result.apply = apply;
   result.drafts = drafts;
   result.agentRuns = agentRuns;
@@ -2662,6 +2674,42 @@ export function createDataClient<const D extends DataDefinition>(
       parseForm,
       toFormError,
       list: (input: QueryInput) => query(model, input, "list"),
+      labels: async (input: { ids: readonly string[]; asOf: string }) => {
+        keys(object(input), ["ids", "asOf"]);
+        const { ids, asOf } = input;
+        date(asOf);
+        if (!Array.isArray(ids)) invalid("expected record IDs");
+        const unique = [
+          ...new Set(
+            ids.map((value) => {
+              id(value);
+              return value.toLowerCase();
+            }),
+          ),
+        ];
+        await context.authorize(`${model.id}.list`);
+        const labels = new Map<string, string>();
+        if (!unique.length) return labels;
+        return readPages(async (db) => {
+          for (let offset = 0; offset < unique.length; offset += 100) {
+            const batch = unique.slice(offset, offset + 100);
+            const rows = await readLabelRows(
+              model,
+              { asOf, where: [{ field: "id", op: "in", value: batch }], limit: batch.length },
+              (page) => query(model, page, "list", db) as Promise<Record<string, unknown>[]>,
+              (error) =>
+                error instanceof KernelFailure && error.envelope.code === "authorization_denied",
+            );
+            for (const row of rows) {
+              labels.set(
+                row.id,
+                formatRecordLabel(model, row, { unavailableTitle: "Name unavailable" }),
+              );
+            }
+          }
+          return labels;
+        });
+      },
       listAll: async (input: QueryInput & { maxRows?: number }) => {
         const rawInput = object(input);
         if ("limit" in rawInput) invalid("unknown input limit");
@@ -2692,13 +2740,7 @@ export function createDataClient<const D extends DataDefinition>(
             if (page.length < pageLimit) return collected;
           }
         };
-        const activeCheck = (context as { [hasActiveTransaction]?: () => boolean })[
-          hasActiveTransaction
-        ];
-        const isActive = typeof activeCheck === "function" && activeCheck.call(context);
-        return !isActive && typeof context.readSnapshot === "function"
-          ? context.readSnapshot(runPages)
-          : context.transaction(runPages);
+        return readPages(runPages);
       },
       aggregate: (input: Parameters<typeof query>[1]) => query(model, input, "aggregate"),
       count: (input: QueryInput) => query(model, input, "count"),

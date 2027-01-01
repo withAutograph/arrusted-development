@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.5] — 2026-12-31
+
+### Upgrading from 0.4.4
+- [Check saved view readers and refresh the app guides](packages/arrusted/arrusted/README.md#upgrading-from-044-to-045). No database migration is required.
+
+### Added
+- Preview and edit suggested filters before applying them. Choose Match all or Match any and save the choice with a table view.
+- Turn a text request into one or more editable forms using your app's model. Save separately after checking the suggestions.
+- Resolve related record labels in batches at the selected date using the signed-in person's permissions.
+
 ## [0.4.4] — 2026-12-31
 
 ### Upgrading from 0.4.3
