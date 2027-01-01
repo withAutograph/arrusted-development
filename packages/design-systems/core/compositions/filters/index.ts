@@ -9,6 +9,7 @@ export {
   type FilterField,
   type FilterMatch,
   type FilterValueOption,
+  type NumericFilterFormatter,
 } from "./filter-contract";
 export * from "./FilterSpecAdapter";
 export * from "./FilterToolbar";
