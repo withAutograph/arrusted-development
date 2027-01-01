@@ -169,7 +169,10 @@ invoke submit to prefill. Recheck permissions and values on the server at Save.
 
 Use the packaged inputs below with app-owned async callbacks taking
 `(text, signal)`. Key by the current view, permissions and destination so
-old replies cannot affect a new context. Send only permitted fields.
+old replies cannot affect a new context. Change `accessRevision` whenever
+permissions or allowed fields change, even within the same view. Send only
+permitted fields. Pass the same permitted value options to the preview as
+to the table so people can replace suggested choices.
 For filters return `{ filters, filterMatch: "all" | "any" }`. Preview chips
 are editable before Apply. Use one match choice for the list, preserve it
 with saved views and ask about unsupported nested logic. Manual queries
@@ -178,15 +181,15 @@ patches on Enter or Stage. Render the staged forms with stable keys and
 individual edit and discard controls. Keep Save separate.
 
 ```tsx
-<FilterSuggestionInput key={viewId} label="Describe a filter"
-  fields={fields} suggest={suggestFilters}
+<FilterSuggestionInput key={JSON.stringify([viewId, accessRevision])} label="Describe a filter"
+  fields={fields} valueOptions={valueOptions} suggest={suggestFilters}
   onApply={next => setView(current => ({ ...current, ...next }))} />
 <OperationalDataTable {...tableProps} filterFields={fields}
   filters={view.filters} filterMatch={view.filterMatch}
   onFiltersChange={filters => setView(current => ({ ...current, filters }))}
   onFilterMatchChange={filterMatch => setView(current => ({ ...current, filterMatch }))} />
 
-<RecordEntryInput key={destinationId} label="Add records"
+<RecordEntryInput key={JSON.stringify([destinationId, accessRevision])} label="Add records"
   template={emptyForm} suggest={suggestRecords}
   onStage={forms => {
     const additions = forms.map(form => ({ id: crypto.randomUUID(), form }));

@@ -154,3 +154,33 @@ it("ignores pending results after editing or changing the destination even if ab
   expect(props.suggest).toHaveBeenCalledTimes(2);
   expect(props.onStage).not.toHaveBeenCalled();
 });
+
+it("lets a person replace a suggested one-of value with another authorized choice", async () => {
+  const onApply = vi.fn();
+  render(
+    <FilterSuggestionInput
+      label="Find books"
+      fields={fields}
+      valueOptions={{
+        pages: [
+          { value: 200, label: "Two hundred" },
+          { value: 300, label: "Three hundred" },
+        ],
+      }}
+      suggest={async () => ({ filters: [{ columnId: "pages", operator: "in", value: [200] }] })}
+      onApply={onApply}
+    />,
+  );
+  type("200 pages");
+  await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Pages is 200" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Two hundred" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Three hundred" }));
+  fireEvent.submit(screen.getByRole("checkbox", { name: "Three hundred" }).closest("form")!);
+  expect(onApply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(onApply).toHaveBeenCalledWith({
+    filters: [{ columnId: "pages", operator: "in", value: [300] }],
+    filterMatch: "all",
+  });
+});

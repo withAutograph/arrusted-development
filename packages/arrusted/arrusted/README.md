@@ -721,7 +721,8 @@ allowed fields. Changing the key or editing the text cancels pending results.
 - **Filters** preview as you type. Return `{ filters, filterMatch: "all" | "any" }`.
   For “over 200 and under 400 pages”, return two conditions on `pages` using
   `greater_than` and `less_than` with numeric values. Match all (AND) is the
-  default. Match any (OR) applies across the list. Use `in` for alternatives
+  default. Match any (OR) applies across the list. Provide `valueOptions`
+  for editable choices from permitted rows. Use `in` for alternatives
   within a field. Ask for clarification if a request needs nested groups.
   Apply replaces just the conditions and match choice. An empty list clears
   filters. Search still applies to the result. In manual mode the host must
@@ -731,7 +732,8 @@ allowed fields. Changing the key or editing the text cancels pending results.
   One invalid patch rejects the whole batch. Append the returned forms to
   your local buffer. Render each with `SchemaFormComposition` and allow
   correction or removal by stable local ID. Required fields can be filled
-  in before Save. Validate again on the server. Staging never publishes.
+  in before Save. Native form submission checks required fields and numeric
+  steps. Validate again on the server. Staging never publishes.
 
 ## Opt-In Capabilities
 

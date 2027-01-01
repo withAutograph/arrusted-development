@@ -425,6 +425,10 @@ function OperationalListWithDrawerDemo() {
               sort={viewState.sort as DataTableSort | null}
               onSortChange={(sort) => setViewState((current) => ({ ...current, sort }))}
               filters={viewState.filters as DataTableFilter[]}
+              filterMatch={viewState.filterMatch}
+              onFilterMatchChange={(filterMatch) =>
+                setViewState((current) => ({ ...current, filterMatch }))
+              }
               onFiltersChange={(filters) => setViewState((current) => ({ ...current, filters }))}
               visibleColumnIds={viewState.visibleColumnIds}
               onVisibleColumnIdsChange={(visibleColumnIds) =>

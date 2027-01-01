@@ -5,7 +5,7 @@ import { rejectUnknownKeys, requirePlainObject } from "../../../engines/format/s
 import { Button } from "../components/Button";
 import { TextField } from "../components/FormControls";
 import type { DataTableFilter } from "./DataTable";
-import { FilterToolbar } from "./filters/FilterToolbar";
+import { FilterToolbar, type FilterToolbarProps } from "./filters/FilterToolbar";
 import {
   validateFilterMatch,
   validateFiltersForFields,
@@ -65,6 +65,7 @@ function useSuggestionInput(props: SuggestionInputProps) {
 export function FilterSuggestionInput(
   props: SuggestionInputProps & {
     fields: readonly FilterField[];
+    valueOptions?: FilterToolbarProps["valueOptions"];
     onApply: (proposal: FilterProposal) => void;
   },
 ) {
@@ -114,6 +115,7 @@ export function FilterSuggestionInput(
         >
           <FilterToolbar
             fields={props.fields}
+            valueOptions={props.valueOptions}
             filters={preview.filters}
             filterMatch={preview.filterMatch}
             onFiltersChange={(filters) => setPreview({ ...preview, filters })}
