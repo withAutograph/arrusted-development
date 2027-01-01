@@ -1250,7 +1250,8 @@ The grant still controls the role, operations and visible fields. It does
 not grant permission to read the membership model.
 
 Each operation checks published membership effective on the current UTC
-date, even for a historical data date. Private edits and submitted drafts
+date, even for a historical data date. For immediate enrollment or removal,
+use the UTC date explicitly when the workspace day differs. Private edits and submitted drafts
 cannot grant access. Once a revocation commits, the next operation on an
 open connection checks the new membership, including on retries. An update
 that moves a task must be permitted on both projects. Independent grants
@@ -1409,6 +1410,10 @@ fields are readable. Readers treat a withheld value as unknown, never as
 empty, and infer no change across it. Every other entry has
 `withheld: false`. An explicit `field_id` the actor may not read still fails
 with `authorization_denied`.
+
+For a deletion, history checks current grants against the record immediately
+before deletion in publication order. Later backfills do not change that
+authorization image. The deletion entry itself remains empty.
 
 Every `field_history` entry also carries the physical row's `tombstones_record`
 and `untombstones_record` flags and its owning change set's `actor_id`,

@@ -51,7 +51,7 @@ export function DateField(props: DateFieldProps) {
       setOpen(false);
     }
     function handleKey(event: globalThis.KeyboardEvent) {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       setOpen(false);
       triggerRef.current?.focus({ preventScroll: true });
     }

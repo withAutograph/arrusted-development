@@ -4,7 +4,7 @@ Unified runtime, schema compiler CLI, authentication helpers, and UI components 
 
 ## Install
 
-This guide describes the 0.4.3 package. See [Upgrading from 0.4.2](#upgrading-from-042-to-043) for existing apps.
+This guide describes the 0.4.4 package. See [Upgrading from 0.4.3](#upgrading-from-043-to-044) for existing apps.
 
 You need
 
@@ -17,7 +17,7 @@ You need
 Start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
 
 ```bash
-bunx arrusted@0.4.3 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
+bunx arrusted@0.4.4 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
 ```
 
 It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`. Then follow [the first sign-in steps](#sign-in-as-the-first-approver).
@@ -1050,6 +1050,14 @@ The helper uses the local calendar if called without a zone. Unconfigured
 starter browsers use their own day and server tools use UTC. An invalid
 zone throws instead of silently shifting a date. Explicit dates, saved
 sessions and audit timestamps are unchanged.
+
+## Upgrading from 0.4.3 to 0.4.4
+
+1. On a database copy, install `arrusted@0.4.4`, run `bunx arrusted compile`
+   and `bunx arrusted migrate`. This installs the history fix for deleted
+   and restored records. Existing grants still apply.
+2. Run `bunx arrusted skills refresh` for examples of calculated subtotals,
+   suggested filters and questions anchored to a record.
 
 ## Upgrading from 0.4.2 to 0.4.3
 

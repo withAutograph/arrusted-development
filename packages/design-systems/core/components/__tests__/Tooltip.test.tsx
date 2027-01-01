@@ -2,7 +2,8 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { Tooltip } from "../Overlays";
+import { DateField } from "../DateField";
+import { Popover, Tooltip } from "../Overlays";
 
 afterEach(() => {
   cleanup();
@@ -75,4 +76,49 @@ it("supports focus on a component that does not forward event handlers", () => {
   expect(trigger).toHaveFocus();
   expect(disconnect).toHaveBeenCalledOnce();
   expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+it.each(["hover", "focus"])("dismisses a %s tooltip before its enclosing popover", (mode) => {
+  vi.useFakeTimers();
+  const dismiss = vi.fn();
+  render(
+    <Popover open trigger={<button>Open</button>} onOpenChange={dismiss}>
+      <Tooltip content="Explanation">
+        <button>Info</button>
+      </Tooltip>
+    </Popover>,
+  );
+  const trigger = screen.getByRole("button", { name: "Info" });
+  if (mode === "hover") {
+    fireEvent.pointerOver(trigger);
+    act(() => vi.advanceTimersByTime(260));
+  } else {
+    act(() => trigger.focus());
+  }
+  expect(screen.getByRole("tooltip")).toBeVisible();
+  const target = mode === "hover" ? document.body : trigger;
+  fireEvent.keyDown(target, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(dismiss).not.toHaveBeenCalled();
+  fireEvent.keyDown(target, { key: "Escape" });
+  expect(dismiss).toHaveBeenCalledWith(false);
+});
+
+it("keeps an open calendar when Escape dismisses its tooltip", () => {
+  vi.useFakeTimers();
+  render(
+    <Tooltip content="Pick the first day">
+      <DateField ariaLabel="Start" value="2026-09-01" onChange={vi.fn()} />
+    </Tooltip>,
+  );
+  const trigger = screen.getByRole("button", { name: "Start" });
+  fireEvent.click(trigger);
+  fireEvent.pointerOver(trigger);
+  act(() => vi.advanceTimersByTime(260));
+  expect(screen.getByRole("tooltip")).toBeVisible();
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
 });

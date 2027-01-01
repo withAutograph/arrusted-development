@@ -1188,6 +1188,87 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
         assert.deepEqual(drifted.unmappedColumns, ["UnexpectedCol"]);
       }
     }, 600_000);
+    test("deletion history uses the published predecessor and current grants", async () => {
+      const app = await install(
+        "tools-delete-history",
+        `authorization: {
+        roles: [{id:"editor",label:"Editor"}]
+        grants: [
+          {role:"editor",model:"item",operations:["read","create","update","delete"],read_fields:["$id","$version","owner","score"],write_fields:["owner","score"],record:{kind:"all"}},
+          {role:"editor",model:"item",operations:["history"],read_fields:["score"],record:{kind:"actor_equals_field",field:"owner"}},
+          {role:"editor",model:"task",operations:["read","create","delete"],read_fields:["$id","$version","project","score","links"],write_fields:["project","score","links"],record:{kind:"all"}},
+          {role:"editor",model:"task",operations:["history"],read_fields:["score","links"],record:{kind:"member_of",field:"project",membership_model:"enrollment",membership_field:"project",actor_field:"user_id"}},
+          {role:"editor",model:"enrollment",operations:["read","create","delete"],read_fields:["$id","$version","project","user_id"],write_fields:["project","user_id"],record:{kind:"all"}},
+        ]
+      }`,
+        `{id:"task",label:"Task",kind:"entity",fields:[
+        {id:"project",type:"relation",target_model:"item",label:"Project",required:true},
+        {id:"score",type:"number",label:"Score"}],many_relations:[{id:"links",label:"Links",target_model:"item"}]},
+        {id:"enrollment",label:"Enrollment",kind:"entity",fields:[
+        {id:"project",type:"relation",target_model:"item",label:"Project",required:true},
+        {id:"user_id",type:"text",label:"User",required:true}]}`,
+      );
+      const data = createDataClient(app.definition, human(app));
+      const item = data.item!;
+      // The fixture compiles these relation fields dynamically.
+      type Linked = Omit<typeof item, "create"> & {
+        create(
+          values: {
+            project: { type: "record_id"; value: string };
+            links?: { type: "record_id"; value: string }[];
+            userId?: string;
+            score?: string;
+          },
+          options: { id: string; effectiveStart: string; idempotencyKey: string },
+        ): Promise<unknown>;
+      };
+      const { task, enrollment } = data as unknown as { task: Linked; enrollment: Linked };
+      const opts = (idempotencyKey: string, effectiveStart = "2025-01-01") => ({
+        idempotencyKey,
+        effectiveStart,
+      });
+      const id = randomUUID();
+      await item.create({ owner: "person", score: "10" }, { id, ...opts("item") });
+      const deletion = await item.delete(id, opts("delete", "2025-01-03"));
+      const [entry] = await item.history({ id, limit: 1 });
+      assert.equal(entry?.tombstones_record, true);
+      assert.equal(entry?.value ?? null, null);
+      assert.equal(entry?.actor_id ?? null, null);
+      await data.drafts.revert(deletion.id, { idempotencyKey: "restore" });
+      assert.equal(
+        (await item.fieldHistory({ id, field: "score" })).origin?.change_set_id,
+        (await item.history({ id }))[0]?.change_set_id,
+      );
+      // A later backfill cannot change who could see the deletion itself.
+      await item.update(id, { owner: "other" }, opts("transfer", "2025-01-02"));
+      assert.equal((await item.history({ id, limit: 1 }))[0]?.change_set_id, deletion.id);
+      await assert.rejects(item.history({ id }), /not authorized/);
+      await assert.rejects(item.fieldHistory({ id, field: "score" }), /not authorized/);
+
+      const project = { type: "record_id" as const, value: id };
+      const memberId = randomUUID();
+      const taskId = randomUUID();
+      await enrollment.create({ project, userId: "person" }, { id: memberId, ...opts("join") });
+      await task.create(
+        { project, score: "20", links: [project] },
+        { id: taskId, ...opts("task") },
+      );
+      const removed = await task.delete(taskId, opts("remove-task", "2025-01-02"));
+      await data.drafts.revert(removed.id, { idempotencyKey: "restore-task" });
+      const links = (await task.history({ id: taskId })).filter((row) => row.field_id === "links");
+      assert.deepEqual(links[0]?.value, { type: "relation_list", value: [project] });
+      assert.equal(links[1]?.tombstones_record, true);
+      assert.equal(links[1]?.value ?? null, null);
+      assert.ok((await task.fieldHistory({ id: taskId, field: "score" })).origin);
+      await enrollment.delete(memberId, opts("leave", "2025-01-03"));
+      await assert.rejects(task.history({ id: taskId, limit: 1 }), /not authorized/);
+      await assert.rejects(task.fieldHistory({ id: taskId, field: "score" }), /not authorized/);
+      const other = randomUUID();
+      await item.create({ owner: "person" }, { id: other, ...opts("second") });
+      await item.delete(other, opts("one", "2025-01-02"));
+      await item.delete(other, opts("two", "2025-01-03"));
+      await assert.rejects(item.history({ id: other, limit: 1 }), /not authorized/);
+    }, 120_000);
     test("record_history preserves same-day identity, deletion, restoration, reversals and withheld values over PostgreSQL", async () => {
       const policy = ` authorization: {
         roles:[{id:"editor",label:"Editor"}]

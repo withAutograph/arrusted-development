@@ -464,6 +464,8 @@ export function Tooltip(props: TooltipProps) {
     if (!open) return;
     function dismiss(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        // Claim this press before the containing dialog or popover handles it.
+        event.preventDefault();
         lastTooltipClosedAt = Date.now();
         setHost(null);
       }
@@ -476,10 +478,10 @@ export function Tooltip(props: TooltipProps) {
             if (entry && !entry.isIntersecting) setHost(null);
           });
     if (anchorRef.current) visibility?.observe(anchorRef.current);
-    document.addEventListener("keydown", dismiss);
+    document.addEventListener("keydown", dismiss, true);
     return () => {
       visibility?.disconnect();
-      document.removeEventListener("keydown", dismiss);
+      document.removeEventListener("keydown", dismiss, true);
     };
   }, [open]);
 
