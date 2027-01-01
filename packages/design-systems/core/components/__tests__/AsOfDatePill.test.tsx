@@ -138,10 +138,10 @@ describe("AsOfDatePill", () => {
     expect(forward).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("passes today only with allowFuture, and respects the app's bounds", async () => {
+  it("lets Next pass today with allowFuture and respects explicit bounds", async () => {
     const user = userEvent.setup();
     const onDate = vi.fn();
-    const { unmount } = render(
+    render(
       <Harness
         initial={TODAY}
         granularity="quarter"
@@ -162,13 +162,35 @@ describe("AsOfDatePill", () => {
     await user.click(back);
     expect(onDate).toHaveBeenLastCalledWith("2025-10-15");
     expect(back).toHaveAttribute("aria-disabled", "true");
-    unmount();
+  });
 
-    // A future date chosen in the calendar steps back to today, not to a later period end.
-    onDate.mockClear();
-    render(<Harness initial="2030-05-05" granularity="year" stepping onDate={onDate} />);
-    await user.click(screen.getByRole("button", { name: "Previous year" }));
-    expect(onDate).toHaveBeenLastCalledWith(TODAY);
+  it("visits future quarter ends going back and stops at today going forward", async () => {
+    const user = userEvent.setup();
+    const onDate = vi.fn();
+    render(
+      <Harness
+        initial="2027-09-30"
+        today={() => "2027-01-01"}
+        granularity="quarter"
+        stepping
+        onDate={onDate}
+      />,
+    );
+    const back = screen.getByRole("button", { name: "Previous quarter" });
+    const forward = screen.getByRole("button", { name: "Next quarter" });
+    expect(forward).toHaveAttribute("aria-disabled", "true");
+    await user.click(forward);
+    await user.click(back);
+    await user.click(back);
+    await user.click(back);
+    await user.click(forward);
+    expect(onDate.mock.calls).toEqual([
+      ["2027-06-30"],
+      ["2027-03-31"],
+      ["2026-12-31"],
+      ["2027-01-01"],
+    ]);
+    expect(forward).toHaveAttribute("aria-disabled", "true");
   });
 
   it("resolves today again on click", () => {
@@ -261,12 +283,15 @@ describe("AsOfDatePill", () => {
         onDate={onDate}
       />,
     );
+    const back = screen.getByRole("button", { name: "Previous month" });
+    await user.click(back);
+    await user.click(back);
     for (const name of ["Previous month", "Next month"]) {
       const button = screen.getByRole("button", { name });
       expect(button).toHaveAttribute("aria-disabled", "true");
       await user.click(button);
     }
-    expect(onDate).not.toHaveBeenCalled();
+    expect(onDate.mock.calls).toEqual([["2025-12-31"], ["2025-12-01"]]);
   });
 
   it("replaces the presets and disables one outside the bounds", async () => {
