@@ -606,19 +606,26 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
     });
   }, [groups, sortColumn, sort?.direction, locale, sortSubtotals]);
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  // A toolbar can store the handle in state. Refresh its targets without
+  // republishing the handle whenever the parent supplies new rows.
+  const currentGroups = useRef(groups);
+  useLayoutEffect(() => {
+    currentGroups.current = groups;
+  }, [groups]);
   useImperativeHandle(
     props.groupActionsRef,
     () => {
       function setAllCollapsed(collapsed: boolean) {
+        const targets = currentGroups.current;
         setCollapsedGroups((current) => {
           // Leave groups filtered out of the current rows alone.
           const next = new Set(current);
-          for (const { group } of groups) {
+          for (const { group } of targets) {
             if (!group) continue;
             if (collapsed) next.add(group.id);
             else next.delete(group.id);
           }
-          return next;
+          return next.size === current.size ? current : next;
         });
       }
       return {
@@ -626,7 +633,7 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
         expandAll: () => setAllCollapsed(false),
       };
     },
-    [groups],
+    [],
   );
   const hoverRow = useRowHighlight(onRowHover, keyedInputRows);
   const toggleGroup = (id: string) => {

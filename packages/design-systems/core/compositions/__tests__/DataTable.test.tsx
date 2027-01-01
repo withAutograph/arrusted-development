@@ -322,6 +322,32 @@ it.each(["column", "callback"])(
   },
 );
 
+it("keeps a toolbar's actions stable as the displayed groups change", () => {
+  function Report({ category }: { category: string }) {
+    const [actions, setActions] = useState<DataTableGroupActions | null>(null);
+    return (
+      <>
+        <button type="button" onClick={() => actions?.collapseAll()}>
+          Collapse all
+        </button>
+        <DataTable
+          columns={[{ id: "item", label: "Item" }]}
+          rows={[{ id: "a", item: "Apples", category }]}
+          groupBy="category"
+          groupActionsRef={setActions}
+        />
+      </>
+    );
+  }
+  const { rerender } = render(<Report category="Fruit" />);
+  rerender(<Report category="Produce" />);
+  fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+  expect(screen.getByRole("button", { name: "Produce (1 row)" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+});
+
 it("keeps controlled selection and visible-row keyboard navigation across group collapse", async () => {
   const user = userEvent.setup();
   const rows = [
