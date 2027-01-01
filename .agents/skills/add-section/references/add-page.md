@@ -86,6 +86,10 @@ context, never as permission to write. Do not silently move the session date.
   `aggregate()` with the same filters and as-of date as the page.
   `countBy()` returns at most 100 groups. Test with more than one page of
   records so a partial total is easy to spot.
+- For related names, collect the target record IDs on the page and call
+  `await ops.project.labels({ ids, asOf })` once per target model. Use the
+  page's date and actor. Look up each relation's `.value` in the returned
+  map. Distinguish an unavailable label from an unassigned relation.
 - Access is enforced in the data layer. If `schema/app.cue` has an
   `authorization` block, its grants decide what each role may read and write.
   Add grants for every new table. Without that block, every signed-in member may

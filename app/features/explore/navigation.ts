@@ -1,13 +1,11 @@
 import {
   createDataClient,
-  readLabelRows,
   type DataContext,
   type DataDefinition,
   type DataModel,
   type DataField,
 } from "arrusted/data";
 import { KernelFailure } from "arrusted/server";
-import { recordName } from "./records";
 
 export function calendarDate(value: unknown) {
   if (
@@ -46,31 +44,13 @@ export async function linkedRecords(
 ) {
   const target = definition.models.find((model) => model.id === field.target_model);
   const keys = (Array.isArray(value) ? value : [value]) as { type: string; value: string }[];
-  const labels = new Map<string, string>();
   if (!target) return keys.map(() => null);
   const ids = [...new Set(keys.filter((k) => k.type === "record_id").map((k) => k.value))];
-  const ops: { list(input: unknown): Promise<Record<string, unknown>[]> } = createDataClient(
-    definition,
-    context,
-  )[target.name]!;
-  for (let offset = 0; offset < ids.length; offset += 100) {
-    const batch = ids.slice(offset, offset + 100);
-    try {
-      const rows = await readLabelRows(
-        target,
-        {
-          asOf,
-          where: [{ field: "id", op: "in", value: batch }],
-          limit: batch.length,
-        },
-        (input) => ops.list(input),
-        denied,
-      );
-      for (const row of rows) labels.set(row.id, recordName(target, { id: row.id, values: row }));
-    } catch (error) {
-      if (!denied(error)) throw error;
-    }
-  }
+  const ops = createDataClient(definition, context)[target.name]!;
+  const labels = await ops.labels({ ids, asOf }).catch((error) => {
+    if (denied(error)) return new Map<string, string>();
+    throw error;
+  });
   return keys.map((key) =>
     key.type === "record_id" && labels.has(key.value)
       ? { id: key.value, model: target.id, label: labels.get(key.value)! }

@@ -99,7 +99,7 @@ function readPackageVersion(): string {
       if (parsed.version) return parsed.version;
     }
   }
-  return "0.4.4";
+  return "0.4.5";
 }
 
 function resolveStarterSources(explicitStarterDir?: string): {

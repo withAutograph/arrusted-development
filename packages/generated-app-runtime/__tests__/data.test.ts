@@ -2366,6 +2366,8 @@ test("listAll paginates past 100 rows in one repeatable-read snapshot and reject
   const creates = Array.from({ length: 135 }, (_, i) =>
     operations.asset.writes.create({
       title: `${prefix}-${String(i).padStart(3, "0")}`,
+      // Title is unique, so the schema uses its first non-unique text field for labels.
+      customSerial: `Serial ${i}`,
       cost: String(i),
     }),
   );
@@ -2383,6 +2385,13 @@ test("listAll paginates past 100 rows in one repeatable-read snapshot and reject
   expect(rows).toHaveLength(135);
   expect(rows[0]?.title).toBe(`${prefix}-000`);
   expect(rows[134]?.title).toBe(`${prefix}-134`);
+
+  const ids = rows.map((row) => row.id);
+  const labels = await operations.asset.labels({ asOf, ids: [...ids, ids[0]!, randomUUID()] });
+  expect(labels.size).toBe(135);
+  rows.forEach((row, index) => expect(labels.get(row.id)).toBe(`Serial ${index}`));
+  expect(await operations.asset.labels({ asOf: "2026-09-14", ids })).toEqual(new Map());
+  expect(await operations.asset.labels({ asOf, ids: [] })).toEqual(new Map());
 
   await expect(
     operations.asset.listAll({
