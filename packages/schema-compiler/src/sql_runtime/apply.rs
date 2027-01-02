@@ -5,6 +5,10 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
         function("kernel_apply_identifier(text)", IDENTIFIER_SQL),
         function("kernel_apply_model_dates(jsonb,jsonb,boolean)", MODEL_DATES_SQL),
         function(
+            "kernel_apply_consistent_versions(jsonb)",
+            CONSISTENT_VERSIONS_SQL,
+        ),
+        function(
             "kernel_apply_normalize_lookup_label(text)",
             super::lookups::LOOKUP_NORMALIZE_LABEL,
         ),
@@ -818,6 +822,23 @@ end;
 $kernel_apply$;
 "#;
 
+// Save, replay and review must agree on which records have a reviewed baseline.
+const CONSISTENT_VERSIONS_SQL: &str = r#"
+create or replace function kernel_apply_consistent_versions(writes jsonb)
+returns boolean language sql immutable security invoker set search_path from current
+as $kernel_apply$
+  select not exists (
+    select 1 from jsonb_array_elements(writes) w
+    where w#>>'{record_key,type}' = 'record_id'
+    group by w->>'model_id', (w#>>'{record_key,value}')::uuid
+    having count(w->>'expected_version_id') > 0 and (
+      count(w->>'expected_version_id') <> count(*) or
+      bool_or(coalesce(w->>'effective_start','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    )
+  )
+$kernel_apply$;
+"#;
+
 // Every version of a newly created subject uses the same new_record_id.
 // Move only the earliest date, regardless of input order. Tied dates stay
 // tied for normal duplicate detection. Anonymous creates are independent.
@@ -872,6 +893,9 @@ declare replay_set record; replay_schema jsonb; model jsonb; model_id text; vers
   relation_as_of date;
 begin
   -- Integration receipts can also enter here without going through apply.
+  if not kernel_apply_consistent_versions(replay_request->'writes') then
+    perform kernel_apply_fail('authorization_denied', 'Receipt cannot be verified');
+  end if;
   policy := kernel_policy_resolve_memberships(policy);
   select schema_revision_id, created_with_mode, status, applied_order, replay_subjects into replay_set from change_set where id = replay_change_set_id and app_id = app and customer_id = customer;
   if not found then perform kernel_apply_fail('schema_drift', 'Schema drift detected', 'idempotency_key', 'replay_change_set_missing', replay_change_set_id::text); end if;
@@ -2668,6 +2692,9 @@ begin
   end if;
   if jsonb_typeof(coalesce(writes, 'null'::jsonb)) <> 'array' or jsonb_array_length(writes) = 0 then
     perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes', 'empty_writes', 'apply must include at least one write');
+  end if;
+  if not kernel_apply_consistent_versions(writes) then
+    perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes', 'inconsistent_version_guards', 'For a version-checked record, supply the reviewed version and a YYYY-MM-DD date for every update.');
   end if;
 
   perform set_config('kernel.app_id', app_id, true);

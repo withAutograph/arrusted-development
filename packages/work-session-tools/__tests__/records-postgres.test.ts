@@ -1365,6 +1365,51 @@ test("historical import reviewers need access to both the existing and proposed 
   await expect(legacyClient.drafts.approve(legacy.changeSetId)).rejects.toMatchObject({
     envelope: { code: "authorization_denied" },
   });
+  // The version requirement is per record, across all dates, including on retry.
+  const opening = prepareRecordImport(target.definition, earlier.input).writes[0]!;
+  const update = prepareRecordImport(target.definition, later.input).writes[0]!;
+  const requestId = randomUUID();
+  const submit = (mode: "draft" | "mainline") =>
+    ctx.transaction((db) =>
+      db.call("kernel_apply_change_set", {
+        schema_revision_id: earlier.schemaRevisionId,
+        actor_id: db.actorId,
+        source_kind: db.sourceKind,
+        mode,
+        idempotency_key: requestId,
+        writes: [opening, { ...update, expected_version_id: undefined }],
+      }),
+    );
+  for (const mode of ["mainline", "draft", "draft"] as const)
+    await expect(submit(mode)).rejects.toMatchObject({
+      envelope: {
+        code: "contract_validation_failed",
+        details: [{ code: "inconsistent_version_guards" }],
+      },
+    });
+  const prior = await applyRecordImport(
+    target.definition,
+    ctx,
+    {
+      ...initial,
+      history: true,
+      requestId: randomUUID(),
+      rows: [
+        { ...earlier.input.rows[0]!, effectiveStart: "2022-01-01" },
+        { ...later.input.rows[0]!, effectiveStart: "2025-01-01" },
+      ],
+    },
+    { mode: "draft" },
+  );
+  // The same consistency rule applies to an incomplete older draft.
+  await target.owner.query(
+    `update change_set set request_fingerprint =
+       (request_fingerprint::jsonb #- '{writes,1,expected_version_id}')::text where id = $1`,
+    [prior.changeSetId],
+  );
+  await expect(legacyClient.drafts.approve(prior.changeSetId)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
   // A proposed ownership change must not grant permission for the next row.
   for (const [owner, firstDate, secondDate] of [
     ["Casey", "2020-01-01", "2021-01-01"],

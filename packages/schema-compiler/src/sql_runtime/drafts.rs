@@ -263,7 +263,6 @@ declare
   version_filter text;
   row_data jsonb;
   version_guards jsonb;
-  invalid_guard_date boolean;
   guard_version uuid;
   guard_row jsonb;
   guard_values jsonb;
@@ -354,14 +353,13 @@ begin
   -- Earlier rows in the draft can change ownership. Also check the original
   -- reviewed version wherever it differs from the composed predecessor.
   if position('"expected_version_id"' in inspected_cs.request_fingerprint) > 0 then
+    if not kernel_apply_consistent_versions(inspected_cs.request_fingerprint::jsonb->'writes') then
+      return denied;
+    end if;
     select jsonb_object_agg((w->>'model_id') || '/' || (w#>>'{record_key,value}')::uuid::text ||
-      '/' || coalesce(w->>'effective_start',''), w->>'expected_version_id'),
-      bool_or(coalesce(w->>'effective_start','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-    into version_guards, invalid_guard_date
+      '/' || (w->>'effective_start'), w->>'expected_version_id') into version_guards
     from jsonb_array_elements(inspected_cs.request_fingerprint::jsonb->'writes') w
     where w->>'expected_version_id' is not null and w#>>'{record_key,type}' = 'record_id';
-    -- Older drafts may predate the YYYY-MM-DD input check. Never guess a saved date.
-    if invalid_guard_date then return denied; end if;
   end if;
 
   for model in select value from jsonb_array_elements(coalesce(schema_json->'models', '[]'::jsonb)) loop
