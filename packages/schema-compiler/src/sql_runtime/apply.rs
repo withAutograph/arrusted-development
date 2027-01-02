@@ -915,6 +915,18 @@ begin
       -- the replay date. Include preceding rows in this same receipt; a
       -- same-date ordinary event is the predecessor of its tombstone.
       execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and ((v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and ($7::bigint is null or cs.applied_order < $7)) or (v.change_set_id=$4 and (v.effective_start < $5 or (v.effective_start = $5 and $6::boolean and not v.tombstones_record)))) and v.effective_start <= $5%s order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,case when v.stage=''draft'' then 1 else 0 end desc,coalesce(cs.applied_order, cs.created_order) desc,v.id desc limit 1', version_table, version_filter) using (row_json->>'record_id')::uuid, app, customer, replay_change_set_id, (row_json->>'effective_start')::date, coalesce((row_json->>'tombstones_record')::boolean, false), replay_set.applied_order into old_row;
+      -- A backfill starts before its existing subject. Replay must reauthorize
+      -- the opening image from Save, not a later publication at this date.
+      if replay_write->'before_first' = 'true'::jsonb
+        and (old_row->>'change_set_id')::bigint is distinct from replay_change_set_id then
+        execute format('select to_jsonb(v) from %s v where v.id=$1 and v.record_id=$2 and v.app_id=$3 and v.customer_id=$4%s',
+          version_table, version_filter)
+        using (replay_write->>'expected_version_id')::uuid, (row_json->>'record_id')::uuid, app, customer
+        into old_row;
+        if old_row is null then
+          perform kernel_apply_fail('authorization_denied', 'Backfill opening version unavailable');
+        end if;
+      end if;
       old_values := case when old_row is null then null else kernel_policy_row_values(old_row, model) end;
       new_values := kernel_policy_row_values(row_json, model);
       if coalesce((row_json->>'tombstones_record')::boolean, false) then operation := 'delete'; fields := '[]'::jsonb;
@@ -3030,7 +3042,9 @@ begin
       perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].new_record_id', 'conflicting_write_subject', 'writes must identify either an existing subject or a new record, not both');
     end if;
     if write ? 'before_first' and (jsonb_typeof(write->'before_first') <> 'boolean'
-      or (write->'before_first' = 'true'::jsonb and (write->>'expected_version_id' is null or tombstone))) then
+      or (write->'before_first' = 'true'::jsonb and (write->>'expected_version_id' is null or tombstone
+        or write#>>'{record_key,type}' is distinct from 'record_id'
+        or write->'effective_start' is distinct from to_jsonb(effective_start)))) then
       perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].before_first', 'invalid_backfill_guard');
     end if;
     if write ? 'expected_version_id' and write->'expected_version_id' <> 'null'::jsonb then

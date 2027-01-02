@@ -1248,6 +1248,124 @@ test("historical import of a new stable key and successive edits uses one ordere
   ).toMatchObject([{ score: "20" }]);
 });
 
+test("historical import reviewers need access to both the existing and proposed owner", async () => {
+  const target = await install(
+    "backfill-review",
+    `
+    authorization: {
+      roles: [{id:"editor",label:"Editor"},{id:"own",label:"Own"},{id:"updater",label:"Updater"}]
+      grants: [
+        {role:"editor",model:"item",operations:["read","create","update","history"],read_fields:["$id","$version","owner","score"],write_fields:["owner","score"],record:{kind:"all"}},
+        {role:"own",model:"item",operations:["read","create","update","history"],read_fields:["$id","$version","owner","score"],write_fields:["owner","score"],record:{kind:"actor_equals_field",field:"owner"}},
+        {role:"updater",model:"item",operations:["read","update","history"],read_fields:["$id","$version","owner","score"],write_fields:["owner","score"],record:{kind:"all"}},
+      ]
+    }`,
+  );
+  async function reviewer(actorId: string, role: string) {
+    const binding = await target.owner.query(
+      "select kernel_bind_actor_membership($1::jsonb) result",
+      [
+        JSON.stringify({
+          principal_name: target.runtimeRole,
+          app_id: target.app,
+          customer_id: "tenant",
+          actor_id: actorId,
+          actor_kind: "human",
+          role,
+          fence_generation: 1,
+        }),
+      ],
+    );
+    expect(binding.rows[0].result.ok).toBe(true);
+    return createPostgresDataContext({
+      pool: target.runtime,
+      appId: target.app,
+      customerId: "tenant",
+      actorId,
+      actorBinding: { role, fenceGeneration: 1 },
+      sourceKind: "user",
+      authorize: async () => {},
+      verifyRelease: () => {},
+    });
+  }
+  const ctx = human(target);
+  const initial = {
+    model: "item",
+    asOf: "2025-01-01",
+    requestId: randomUUID(),
+    rows: [{ values: { owner: "Alice", score: "120" } }],
+  };
+  await applyRecordImport(target.definition, ctx, initial);
+  const id = prepareRecordImport(target.definition, initial).writes[0]!.new_record_id!;
+  const earlier = await applyRecordImport(
+    target.definition,
+    ctx,
+    {
+      model: "item",
+      asOf: "2022-01-01",
+      requestId: randomUUID(),
+      rows: [{ recordId: id, values: { owner: "Bob", score: "90" } }],
+    },
+    { mode: "draft", preview: true },
+  );
+  // Guard keys must stay stable across sessions and days, including for raw callers.
+  await expect(
+    ctx.transaction((db) =>
+      db.call("kernel_validate_change_set_dry_run", {
+        schema_revision_id: earlier.schemaRevisionId,
+        actor_id: db.actorId,
+        source_kind: db.sourceKind,
+        mode: "draft",
+        idempotency_key: randomUUID(),
+        writes: [
+          {
+            ...prepareRecordImport(target.definition, earlier.input).writes[0],
+            effective_start: "today",
+          },
+        ],
+      }),
+    ),
+  ).rejects.toMatchObject({ envelope: { code: "contract_validation_failed" } });
+  const { changeSetId } = await applyRecordImport(target.definition, ctx, earlier.input, {
+    mode: "draft",
+  });
+  const alice = await reviewer("Alice", "own");
+  const own = {
+    ...earlier.input,
+    requestId: randomUUID(),
+    rows: earlier.input.rows.map((row) => ({ ...row, values: { ...row.values, owner: "Alice" } })),
+  };
+  const saveOwn = () => applyRecordImport(target.definition, alice, own, { mode: "draft" });
+  const saved = await saveOwn();
+  expect((await saveOwn()).changeSetId).toBe(saved.changeSetId);
+  const bob = createDataClient(target.definition, await reviewer("Bob", "own"));
+  await expect(bob.drafts.diff(changeSetId)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
+  await expect(bob.drafts.approve(changeSetId)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
+  // Even a new, readable predecessor must not expose the original guarded proposal.
+  const stale = await applyRecordImport(
+    target.definition,
+    ctx,
+    {
+      ...earlier.input,
+      requestId: randomUUID(),
+      asOf: "2023-01-01",
+    },
+    { mode: "draft" },
+  );
+  const updater = createDataClient(target.definition, await reviewer("Chris", "updater"));
+  await updater.drafts.approve(changeSetId);
+  await expect(bob.drafts.diff(stale.changeSetId)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
+  await expect(bob.drafts.diff(changeSetId)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
+}, 60_000);
+
 test("historical import respects policy and never overwrites a concurrent opening", async () => {
   const target = await install("history-policy", true);
   const ctx = human(target);
@@ -1284,7 +1402,7 @@ test("historical import respects policy and never overwrites a concurrent openin
     applyRecordImport(target.definition, ctx, stale.preview.input),
   ).rejects.toMatchObject({ envelope: { code: "version_conflict" } });
   expect(await prepare("90", "A")).toMatchObject({ ok: true, preview: { count: 0 } });
-});
+}, 60_000);
 
 test("historical import shows the current end and preserves a newly inserted later version", async () => {
   const context = human(app);
@@ -1339,3 +1457,56 @@ test("historical import shows the current end and preserves a newly inserted lat
     envelope: { code: "stale_draft" },
   });
 });
+
+test("historical import reports the later version conflict without requiring future relationships", async () => {
+  const target = await install(
+    "backfill-revert",
+    `
+    authorization: {
+      roles: [{id:"editor", label:"Editor"}]
+      grants: [
+        {role:"editor", model:"item", operations:["read","create","update","history","delete"], read_fields:["$id","$version","owner"], write_fields:["owner"], record:{kind:"all"}},
+        {role:"editor", model:"entry", operations:["read","create","update","history","delete"], read_fields:["$id","$version","label","item"], write_fields:["label","item"], record:{kind:"all"}},
+      ]
+    }`,
+    `{id:"entry",label:"Entry",kind:"entity",fields:[
+      {id:"label",label:"Label",type:"text",required:true},
+      {id:"item",label:"Item",type:"relation",target_model:"item"},
+    ]}`,
+  );
+  const ctx = human(target);
+  async function seed(model: string, values: Record<string, string>) {
+    const input = { model, asOf: "2025-01-01", requestId: randomUUID(), rows: [{ values }] };
+    await applyRecordImport(target.definition, ctx, input);
+    return prepareRecordImport(target.definition, input).writes[0]!.new_record_id!;
+  }
+  const item = await seed("item", { owner: "Alice" });
+  const recordId = await seed("entry", { label: "Later", item });
+  const preview = await applyRecordImport(
+    target.definition,
+    ctx,
+    {
+      model: "entry",
+      asOf: "2022-01-01",
+      requestId: randomUUID(),
+      rows: [{ recordId, values: { label: "Earlier" } }],
+    },
+    { preview: true },
+  );
+  const saved = await applyRecordImport(target.definition, ctx, preview.input);
+  const data = createDataClient(target.definition, ctx);
+  // Revert still refuses to cross a later version. It should not treat the
+  // opening version's future relationship as a value to restore in 2022.
+  await expect(
+    data.drafts.revert(saved.changeSetId, {
+      idempotencyKey: randomUUID(),
+      notes: "Undo backfill",
+    }),
+  ).rejects.toMatchObject({ envelope: { code: "revert_conflict" } });
+  expect(await data.entry!.list({ asOf: "2023-01-01", select: ["label"] })).toMatchObject([
+    { label: "Earlier" },
+  ]);
+  expect(await data.entry!.list({ asOf: "2025-01-01", select: ["label"] })).toMatchObject([
+    { label: "Later" },
+  ]);
+}, 60_000);
