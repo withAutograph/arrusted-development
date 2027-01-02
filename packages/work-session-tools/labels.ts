@@ -1,3 +1,4 @@
+import { wireValueType } from "../contracts";
 import type { DataDefinition, DataField, DataModel } from "@autograph/generated-app-runtime/data";
 import type { DerivedExpr, FieldValue } from "@contracts";
 
@@ -139,16 +140,6 @@ export {
   readLabelRows,
 } from "@autograph/generated-app-runtime/record-labels";
 
-/** The wire type a column's values carry. */
-const wireType = (field: DataField): string =>
-  field.type === "iso_country" || field.type === "iso_currency" || field.type === "markdown"
-    ? "text"
-    : field.type === "pdf"
-      ? "json"
-      : field.type === "known_aliases"
-        ? "text_list"
-        : field.type;
-
 /** A related record as agents name it: a record id string. */
 function encodeKey(value: unknown): unknown {
   if (typeof value === "string") return { type: "record_id", value };
@@ -174,7 +165,7 @@ export function encodeCell(
   value: unknown,
 ): FieldValue | null {
   if (value === null) return null;
-  const type = wireType(field);
+  const type = wireValueType(field.type);
   if (type === "json") return { type: "json", value };
   if (
     value !== null &&

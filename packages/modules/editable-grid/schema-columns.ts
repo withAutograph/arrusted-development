@@ -33,7 +33,7 @@ import {
 } from "@autograph/components";
 import { invalid, VALID, type FieldValidator } from "@engines/field-validation/index";
 import { serializeRecordKey } from "@engines/field-value-adapter/index";
-import { formatIsoDateLong, formatMoneyRatePeriod } from "@engines/format/index";
+import { formatField, formatIsoDateLong, formatMoneyRatePeriod } from "@engines/format/index";
 import type { Field, FieldValue, Model, RecordKey, Schema, VisibleRecord } from "@contracts";
 
 import { normalizeDecimalInput } from "../../design-systems/core/components/editors/decimal";
@@ -436,14 +436,16 @@ export function buildSchemaColumnDef(
       : baseEditable;
   const formatValue =
     override?.formatValue ??
-    (field.type === "money_rate"
-      ? (_value: unknown, fieldValue: FieldValue | null | undefined) =>
-          defaultMoneyRateFormat(fieldValue)
-      : field.type === "date"
-        ? defaultDateFormat
-        : field.type === "datetime"
-          ? defaultDatetimeFormat
-          : defaultFormatValue);
+    (field.type === "pdf"
+      ? (_value: unknown, value: FieldValue | null | undefined) => formatField(value, field)
+      : field.type === "money_rate"
+        ? (_value: unknown, fieldValue: FieldValue | null | undefined) =>
+            defaultMoneyRateFormat(fieldValue)
+        : field.type === "date"
+          ? defaultDateFormat
+          : field.type === "datetime"
+            ? defaultDatetimeFormat
+            : defaultFormatValue);
   const cellRenderer = ctx.diffCellRenderer({ formatValue });
 
   // Bool: built-in AG Grid checkbox editor + diff renderer. Mirrors the
@@ -668,6 +670,12 @@ export function buildSchemaColumnDef(
       valueGetter: ctx.fieldGetter(field.id),
       cellClassRules: { ...ctx.dirtyCellClassRules, ...ctx.invalidCellClassRules },
       cellRenderer,
+      ...(fieldType === "pdf"
+        ? {
+            valueFormatter: (p: ValueFormatterParams<VisibleRecord>) =>
+              formatValue(p.value, p.data?.values[field.id]),
+          }
+        : {}),
       ...((fieldType as string) === "relation_list" ? { context: { relationList: true } } : {}),
     };
     applySizingOverrides(col, override);

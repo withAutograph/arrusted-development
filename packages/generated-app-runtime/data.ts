@@ -1,3 +1,4 @@
+import { wireValueType } from "../contracts";
 import { isPdfValue, type PdfValue } from "./pdf";
 import {
   createWorkSessionClient,
@@ -941,14 +942,12 @@ function moneyRatePeriod(value: unknown, fieldName: string): MoneyRatePeriod {
 }
 
 function encode(field: DataField, value: unknown): FieldValue {
-  let type = field.type;
-  if (["iso_country", "iso_currency", "markdown"].includes(type)) type = "text";
-  if (type === "known_aliases") type = "text_list";
+  const type = wireValueType(field.type);
   if (type === "bool") {
     if (typeof value !== "boolean") invalid(field.name);
     return { type: "bool", value };
-  } else if (type === "json" || type === "pdf") {
-    if (value === undefined || (type === "pdf" && !isPdfValue(value))) invalid(field.name);
+  } else if (type === "json") {
+    if (value === undefined || (field.type === "pdf" && !isPdfValue(value))) invalid(field.name);
     return { type: "json", value };
   } else if (type === "text_list") {
     if (!Array.isArray(value) || value.some((v) => typeof v !== "string")) invalid(field.name);

@@ -771,6 +771,28 @@ describe("schema-driven editable-grid columns", () => {
     expect(columns.find((c) => c.colId === "notes")?.editable).toBe(true);
   });
 
+  it("displays a PDF by filename and fingerprint rather than storage metadata", () => {
+    const columns = buildSchemaColumnDefs(
+      makeCtx(),
+      schemaWithFields([{ id: "attachment", label: "Attachment", type: "pdf", required: false }]),
+      "position",
+      { fieldOverrides: { attachment: { editable: false } } },
+    );
+    const { opts } = columns[0]?.cellRenderer as unknown as {
+      opts: { formatValue: (value: unknown, fieldValue: FieldValue | null) => string };
+    };
+    const value = {
+      key: "internal/1",
+      filename: "invoice.pdf",
+      sizeBytes: 42,
+      sha256: "a".repeat(64),
+    };
+    expect(opts.formatValue(JSON.stringify(value), { type: "json", value })).toBe(
+      "invoice.pdf · aaaaaaaa",
+    );
+    expect(opts.formatValue(null, null)).toBe("");
+  });
+
   it("shows date-times in UTC without an app formatter", () => {
     const ctx = makeCtx();
     const columns = buildSchemaColumnDefs(

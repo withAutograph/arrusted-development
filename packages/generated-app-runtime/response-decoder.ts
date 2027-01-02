@@ -1,3 +1,4 @@
+import { wireValueType } from "../contracts";
 import { isPdfValue } from "./pdf";
 import type {
   AppliedChangeSet,
@@ -291,11 +292,8 @@ export function createResponseDecoder({
   onFullRecord,
 }: ResponseDecoderOptions) {
   const responseFieldType = (field: DataField): FieldValue["type"] => {
-    if (field.type === "iso_country" || field.type === "iso_currency") return "text";
-    if (field.type === "pdf") return "json";
-    if (field.type === "markdown") return "text";
-    if (field.type === "known_aliases") return "text_list";
-    switch (field.type) {
+    const type = wireValueType(field.type);
+    switch (type) {
       case "text":
       case "number":
       case "bool":
@@ -308,7 +306,7 @@ export function createResponseDecoder({
       case "enum":
       case "money_rate":
       case "schema_lifecycle":
-        return field.type;
+        return type;
     }
     responseFailure("kernel_data_query", `field.${field.id}.type`, "supported field type");
   };

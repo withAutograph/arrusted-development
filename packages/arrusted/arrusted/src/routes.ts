@@ -38,6 +38,8 @@ const SHOWN_FIELD_TYPES = new Set<string>([
   "text_list",
   "known_aliases",
   "json",
+  "pdf",
+  "markdown",
   "enum",
   "iso_country",
   "iso_currency",
