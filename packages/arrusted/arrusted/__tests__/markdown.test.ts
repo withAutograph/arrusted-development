@@ -198,3 +198,11 @@ test("keeps amounts, dates, addresses and ordinary punctuation searchable in sto
   expect(renderDocument(link)).toContain('href="/details">Read</a>');
   expect(toMarkdown({ html: "<p>" + text + "</p>" })).toBe(text);
 });
+
+test("quotes pipe-containing cells and preserves literal entities in links", () => {
+  const html =
+    '<table><tr><td>Plan A | January</td><td>$500</td></tr></table><a href="/?token=a&amp;copy;b">View</a>';
+  const doc = renderDocument(toMarkdown({ html }));
+  expect(doc).toContain("“Plan A | January” | $500");
+  expect(doc).toContain('href="/?token=a&amp;copy;b"');
+});

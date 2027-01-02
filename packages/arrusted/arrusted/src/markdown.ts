@@ -131,7 +131,14 @@ function renderElement(node: HtmlElement, parts: string[], pre: boolean): string
     // A single layout cell can contain the entire message. In data rows,
     // keep empty columns and separate lines inside a cell from column breaks.
     if (cells.length === 1) return paragraph(cells[0]!);
-    return paragraph(cells.map((cell) => cell.replace(/\n+/g, " / ")).join(" | "));
+    return paragraph(
+      cells
+        .map((cell) => {
+          const line = cell.replace(/\n+/g, " / ");
+          return line.includes("|") ? `“${line}”` : line;
+        })
+        .join(" | "),
+    );
   }
   if (/^h[1-6]$/.test(tag)) {
     const heading = content.trim().replace(/\s+/g, " ");
@@ -146,7 +153,7 @@ function renderElement(node: HtmlElement, parts: string[], pre: boolean): string
   if (tag === "a") {
     const href = node.attrs.find((attribute) => attribute.name === "href")?.value;
     if (!href || !isSafeDocumentUrl(href)) return content;
-    // Keep spaces and delimiters inside a single Markdown link destination.
+    // The viewer already escapes ampersands. Encoding them again changes the URL.
     const target = href.replace(
       /[ ()<>]/g,
       (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
