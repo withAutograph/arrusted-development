@@ -165,4 +165,20 @@ test("indented lines remain visible in the document viewer", () => {
   expect(doc).toContain("Consulting  $500");
   expect(doc).toContain("Travel  $200");
   expect(doc).toContain("Total $700");
+  const split = toMarkdown({ html: "<pre>Total\n<span>    $500</span></pre>" });
+  expect(split).toContain("\u00a0".repeat(4) + "$500");
+});
+
+test("raised and lowered digits stay distinct from neighboring amounts", () => {
+  const html = "<p>$19<sup>99</sup></p><p>10<sup>2</sup> and H<sub>2</sub>O</p>";
+  expect(renderDocument(toMarkdown({ html }))).toContain("<p>$19^(99)</p><p>10^(2) and H_(2)O</p>");
+  expect(renderDocument(toMarkdown({ html: "<p>19<sup> </sup>99</p>" }))).toContain("19 99");
+});
+
+test("whitespace between discarded elements cannot hide the next line", () => {
+  const gap = "\n<img src=a>\n<!-- comment -->\n<img src=b>\n";
+  const html = `<p>Invoice</p>${gap}<b>Amount $500</b><ul><li>Next<br>${gap}Pay today</li></ul>`;
+  const doc = renderDocument(toMarkdown({ html }));
+  expect(doc).toContain("<p><strong>Amount $500</strong></p>");
+  expect(doc).toContain("Pay today");
 });

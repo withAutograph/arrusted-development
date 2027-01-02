@@ -17,7 +17,7 @@ const ignoredElements = new Set([
 // Keep words split across inline markup intact. Unknown containers separate
 // blocks by default, so adjacent amounts cannot accidentally become one.
 const inlineElements = new Set(
-  "abbr bdi bdo cite code data dfn font kbd label mark output q ruby rt rp samp small span sub sup time tt u var wbr".split(
+  "abbr bdi bdo cite code data dfn font kbd label mark output q ruby rt rp samp small span time tt u var wbr".split(
     " ",
   ),
 );
@@ -68,10 +68,19 @@ function renderList(node: HtmlElement, items: string[]): string {
   return paragraph(lines.join("\n"));
 }
 
-function renderElement(node: HtmlElement, parts: string[]): string {
-  const content = parts.join("");
+function renderElement(node: HtmlElement, parts: string[], pre: boolean): string {
+  // Drop HTML whitespace after block boundaries while joining siblings.
+  // Indentation inside an already-rendered list belongs to Markdown.
+  let content = "";
+  for (const part of parts) {
+    content += !pre && content.endsWith("\n") ? part.replace(/^ +/, "") : part;
+  }
   const tag = node.tagName;
 
+  if (tag === "sup" || tag === "sub") {
+    const value = content.trim();
+    return value ? `${tag === "sup" ? "^" : "\\_"}(${value})` : content;
+  }
   if (tag === "del" || tag === "s" || tag === "strike" || tag === "ins") {
     if (!content.trim()) return "";
     return ` (${tag === "ins" ? "Inserted" : "Removed"}: ${content.trim()}) `;
@@ -162,10 +171,9 @@ function renderHtml(html: string): string {
       node.namespaceURI !== "http://www.w3.org/1999/xhtml"
     )
       return "";
-    const parts = node.childNodes.map((child) =>
-      render(child, depth + 1, pre || node.tagName === "pre"),
-    );
-    return renderElement(node, parts);
+    const preserve = pre || node.tagName === "pre";
+    const parts = node.childNodes.map((child) => render(child, depth + 1, preserve));
+    return renderElement(node, parts, preserve);
   }
   return document.childNodes
     .map((node) => render(node, 0, false))
