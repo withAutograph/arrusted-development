@@ -13,7 +13,13 @@ import {
 } from "@autograph/compositions";
 import { createLabelIndex, modelLabel } from "@autograph/work-session-tools/labels";
 
-import { failureMessage, type CanvasClient, type CanvasRecord } from "./client";
+import {
+  failureMessage,
+  kernelErrorCode,
+  type CanvasClient,
+  type CanvasListInput,
+  type CanvasRecord,
+} from "./client";
 import {
   rangeConfig,
   rangePanels,
@@ -155,45 +161,45 @@ export function ChartUnit({
       const target = typeof field?.target_model === "string" ? field.target_model : null;
       const named = new Map<string, string>();
       const targetModel = target === null ? undefined : labels.modelById(target);
-      const canLabel = targetModel !== undefined && titleField(targetModel) !== undefined;
-      const ids = [...new Set(keys.map(relatedRecordId).filter((id) => id !== null))];
       const fallback = targetModel === undefined ? "Record" : modelLabel(targetModel);
-      const labelFor = (row: CanvasRecord) => {
-        if (targetModel === undefined) return null;
-        return visibleRecordLabel(targetModel, row);
-      };
+      if (targetModel === undefined || titleField(targetModel) === undefined)
+        return { named, fallback };
+
+      const ids = [...new Set(keys.map(relatedRecordId).filter((id) => id !== null))];
+      const readNames = (query: Pick<CanvasListInput, "where" | "limit">) =>
+        listLabelRecords(client, targetModel, { asOf, work, ...query }).catch((error: unknown) => {
+          // A denied title projection leaves the keys usable with unnamed labels.
+          if (kernelErrorCode(error) === "authorization_denied") return null;
+          throw error;
+        });
       /** Whether the one read saw every record of the target. */
       let complete = false;
-      if (targetModel !== undefined && canLabel && ids.length > 1) {
+      if (ids.length > 1) {
         // One read of the target's names (a lookup table, such as levels);
         // any id it leaves out is read by itself below.
-        const rows = await listLabelRecords(client, targetModel, {
-          asOf,
-          work,
-          limit: nameScan,
-        });
+        const rows = await readNames({ limit: nameScan });
+        if (rows === null) return { named, fallback };
         complete = rows.length < nameScan;
         const wanted = new Set(ids);
         for (const row of rows) {
           const id = row.id;
-          const label = typeof id === "string" && wanted.has(id) ? labelFor(row) : null;
+          const label = wanted.has(id) ? visibleRecordLabel(targetModel, row) : null;
           if (label !== null) named.set(id, label);
         }
       }
       const unread = ids.filter((id) => !named.has(id));
-      if (targetModel !== undefined && canLabel && unread.length > 0 && !complete) {
+      if (unread.length > 0 && !complete) {
         const ids = unread;
         let next = 0;
         const worker = async () => {
           while (next < ids.length) {
             const id = ids[next++]!;
-            const [record] = await listLabelRecords(client, targetModel, {
-              asOf,
-              work,
+            const rows = await readNames({
               where: [{ field: "id", op: "eq", value: id }],
               limit: 1,
             });
-            const label = record === undefined ? null : labelFor(record);
+            const record = rows?.[0];
+            const label = record === undefined ? null : visibleRecordLabel(targetModel, record);
             if (label !== null) named.set(id, label);
           }
         };

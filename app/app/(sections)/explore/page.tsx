@@ -1,3 +1,5 @@
+import { canvas } from "../../data/canvas";
+import { HistoryScrubber } from "../../../features/explore/history-scrubber";
 import { OpenToday } from "../../workspace/local-day";
 import { displayValue } from "../../../features/explore/display-value";
 import Link from "next/link";
@@ -110,6 +112,18 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
   if (params.model !== undefined || params.id !== undefined) {
     const record = model && target ? (await read(model, asOf, { id: target.id })).at(0) : undefined;
     const events = model && target ? await recordEvents(schema, context, model, target.id) : null;
+    const dates = [...new Set(events?.map((event) => event.date))].sort();
+    // A change can touch more than this record. Only check the selected day's
+    // changes, never every proposal in the history on every navigation.
+    const selected = dates.findLast((day) => day <= asOf);
+    const changes = new Set(
+      events?.filter((event) => event.date === selected).map((event) => event.changeId),
+    );
+    const reviewable = new Set(
+      await Promise.all(
+        [...changes].map(async (id) => ((await canvas.canReadChange(id)) ? id : null)),
+      ),
+    );
     // History may be limited or span a deletion. Only suggest a verified readable day.
     const later = !record && events?.findLast((event) => event.available && event.date > asOf);
     const jump =
@@ -174,12 +188,17 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
               Choose a date to see the state effective that day.
               {events.length === 50 ? " Showing the latest 50 changes." : ""}
             </p>
+            <HistoryScrubber dates={dates} asOf={asOf} />
             <ol className="divide-y divide-[var(--color-border-subtle)]">
               {events.map((event) => (
-                <li key={event.version}>
+                <li
+                  key={event.version}
+                  className="flex flex-wrap items-center justify-between gap-x-4"
+                >
                   <Link
                     prefetch={false}
                     href={exploreUrl(query, event.date, target)}
+                    aria-current={event.date === selected ? "date" : undefined}
                     className="flex flex-wrap gap-x-6 py-3 hover:underline"
                   >
                     <time dateTime={event.date} className="font-mono">
@@ -187,6 +206,11 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
                     </time>
                     {event.label}
                   </Link>
+                  {reviewable.has(event.changeId) && (
+                    <Link className="underline" prefetch={false} href={`/review/${event.changeId}`}>
+                      View change in Review
+                    </Link>
+                  )}
                 </li>
               ))}
             </ol>

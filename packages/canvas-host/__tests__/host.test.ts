@@ -873,6 +873,18 @@ describe("draft corrections", () => {
 });
 
 describe("draft threads", () => {
+  test("history links require access to the whole change under the current role", async () => {
+    const { host, state } = harness();
+    state.draft = { id: 5, status: "mainline", threads: {} };
+    expect(await host.canReadChange(5)).toBe(true);
+    expect(state.kernel[0]?.input).toMatchObject({ operation: "get", change_set_id: 5 });
+    state.draft = null;
+    expect(await host.canReadChange(5)).toBe(false);
+    state.draft = { id: 5, status: "mainline", threads: {} };
+    state.roles.clear();
+    expect(await host.canReadChange(5)).toBe(false);
+  });
+
   const reply = () => ({
     change_set_id: 5,
     thread_id: "t",

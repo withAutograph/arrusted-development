@@ -18,7 +18,12 @@ import { CanvasKernelError, type CanvasClient } from "../client";
 import { createMemoryCanvasClient } from "../memory-client";
 import { createSelectionStore } from "../selection";
 import { ChartFilters, chartFilterFields } from "../unit-filters";
-import { chartGraphMemory, chartGraphSession, specs } from "../stories/fixtures/chart-graph";
+import {
+  chartGraphMemory,
+  chartGraphSession,
+  personId,
+  specs,
+} from "../stories/fixtures/chart-graph";
 
 import { bootstrapAdvancedCharts } from "@autograph/compositions/charting/charts-advanced";
 
@@ -127,6 +132,61 @@ describe("ChartUnit", () => {
     expect(table.textContent).not.toMatch(/0000-4000/);
   });
 
+  it("keeps distinct unnamed groups when the related-name scan is denied", async () => {
+    const { client } = chartGraphMemory();
+    vi.spyOn(client.data, "list").mockRejectedValue(
+      new CanvasKernelError("authorization_denied", "You cannot read Name."),
+    );
+    const { store } = mount(client, {
+      model_id: "m_person",
+      group_by: "f_manager",
+      metric: { fn: "count" },
+    });
+    const table = await screen.findByRole("table");
+    const first = within(table).getByRole("button", { name: "Inspect Unnamed Person" });
+    const second = within(table).getByRole("button", { name: "Inspect Unnamed Person (2)" });
+    fireEvent.click(first);
+    const firstSelection = store.getSnapshot().selection;
+    expect(firstSelection).toMatchObject({ kind: "segment" });
+    fireEvent.click(second);
+    expect(store.getSnapshot().selection).toMatchObject({ kind: "segment" });
+    expect(store.getSnapshot().selection).not.toEqual(firstSelection);
+    expect(table).toHaveTextContent("No Manager");
+    expect(table.textContent).not.toContain("Maya Okafor");
+    expect(table.textContent).not.toMatch(/0000-4000/);
+  });
+
+  it("keeps readable names when an individual related-name lookup is denied", async () => {
+    const { client } = chartGraphMemory();
+    const list = client.data.list.bind(client.data);
+    vi.spyOn(client.data, "list")
+      .mockImplementationOnce(async () =>
+        Array.from({ length: nameScan }, (_, index) => ({ id: personId(index + 100) })),
+      )
+      .mockImplementation(async (modelId, input) => {
+        const filter = input.where?.[0];
+        if (filter?.op === "eq" && filter.value === personId(2))
+          throw new CanvasKernelError(
+            "authorization_denied",
+            "You cannot read this person's name.",
+          );
+        return list(modelId, input);
+      });
+    mount(client, { model_id: "m_person", group_by: "f_manager", metric: { fn: "count" } });
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("Maya Okafor")).toBeInTheDocument();
+    expect(within(table).getByText("Unnamed Person")).toBeInTheDocument();
+    expect(table.textContent).not.toContain("Daniel Reyes");
+    expect(table.textContent).not.toMatch(/0000-4000/);
+  });
+
+  it("shows unexpected related-name lookup errors", async () => {
+    const { client } = chartGraphMemory();
+    vi.spyOn(client.data, "list").mockRejectedValue(new Error("The name lookup failed."));
+    mount(client, { model_id: "m_person", group_by: "f_manager", metric: { fn: "count" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("The name lookup failed.");
+  });
+
   it("labels a group of empty text visibly, keeping its key", () => {
     const { client } = chartGraphMemory();
     const resolved = resolveChartSpec(client.definition, {
@@ -227,7 +287,7 @@ describe("ChartUnit", () => {
     const aggregate = vi
       .spyOn(client.data, "aggregate")
       .mockRejectedValueOnce(
-        new CanvasKernelError("permission_denied", "You cannot read Base pay."),
+        new CanvasKernelError("authorization_denied", "You cannot read Base pay."),
       );
     mount(client, specs.payByTeam);
     expect(await screen.findByRole("alert")).toHaveTextContent("You cannot read Base pay.");
