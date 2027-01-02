@@ -511,7 +511,7 @@ review, and CSV imports. See the [worked example](https://github.com/withAutogra
 | `arrusted/auth/agent` | Single-org OAuth, agent grants, and Canvas frame CORS helpers (`createSingleOrganizationAuth`, `withCanvasFrameCors`, `agentResourceMetadata`) |
 | `arrusted/auth/ui` | OAuth consent, device authorization pages, and OAuth-aware React auth client (`AgentGrantPage`, `CanvasDevicePage`, `agentAuthClient`, `createAgentAuthClient`, `"use client"`) |
 | `arrusted/ui` | Design-system components (`JumpPalette`, forms, dialogs, tabs), compositions (`DataTable`, `OperationalDataTable`, `KanbanBoard`, `RecordDetailPanel`, `RecordListDetailLayout`, `SchemaForm`, `ActivityFeed`, `StepRail`, `Charts`, `RelationNavigator`, `TableControls`, `TableViewManager`, `PageSections`, `ContentBlocks`, workspaces), `EditableRowVersionGrid`, `useRecordDetailEditor`, `DraftReviewSurface` / `useDraftReview`, `OrgChart` / `RelationGraph`, `ResetPasswordForm`, `Icons` (`"use client"`) |
-| `arrusted/ui/documents` | TipTap/ProseMirror document compositions (`DocumentView`, `DocumentGenerator`, `MarkdownDocument`, `RichTextEditor`) and `registerDocumentCompositions(compositionRegistry)` (`"use client"`) |
+| `arrusted/ui/documents` | TipTap/ProseMirror document compositions (`DocumentView`, `DocumentGenerator`, `MarkdownDocument`, `RichTextEditor`, `PdfAttachmentInput`) and `registerDocumentCompositions(compositionRegistry)` (`"use client"`) |
 | `arrusted/ui/grid-basic` | AG Grid Community bootstrap (`bootstrapBasicGrid`, MIT) |
 | `arrusted/ui/grid-advanced` | AG Grid Enterprise bootstrap + `GroupedGrid` (`bootstrapAdvancedGrid`, optional commercial peer) |
 | `arrusted/ui/styles.css` | Layered precompiled theme tokens + auth UI + editable-grid + org-chart styles |
@@ -526,7 +526,7 @@ review, and CSV imports. See the [worked example](https://github.com/withAutogra
 | `arrusted/currency` | Exchange-rate conversion helpers (`convertCurrency`, `resolveCurrencyRate`) |
 | `arrusted/currency/server` | Exchange-rate storage (`createCurrencyRateStore`) |
 | `arrusted/import` | Universal CSV parsing, `ImportMapping`, `suggestImportMapping`, `applyImportMapping`, and opt-in CUE schema templates (`IMPORT_MAPPING_CUE_MODEL`, `CONNECTIONS_CUE_MODEL`, `SYNC_LOG_CUE_MODEL`, `INTEGRATION_MODELS_CUE_TEMPLATE`) |
-| `arrusted/import/server` | Server-side `previewMappedImport`, `importRecords`, `prepareRecordImport`, `applyRecordImport`, and `WorkSessionToolInputError` |
+| `arrusted/import/server` | Server-side `toMarkdown`, `previewMappedImport`, `importRecords`, `prepareRecordImport`, `applyRecordImport`, and `WorkSessionToolInputError` |
 | `arrusted/import/ui` | Controlled `<DataImporter />` React component (`"use client"`) supporting ad-hoc CSV uploads, preloaded MCP App / drift sources, and opt-in saved mappings |
 
 ### Lists with an inspector
@@ -634,6 +634,45 @@ Use `MarkdownDocument` from `arrusted/ui/documents` with `frame="flat"`
 inside a card. In an `AppWorkspace`, use `navigationStart` and `navigationEnd`
 for app-wide controls. To use a router, forward all `renderLink` props to the
 router's link in a client component.
+
+### Incoming messages and PDFs
+
+On the server, call `toMarkdown({ html, text })` from `arrusted/import/server`
+with the decoded message body. It prefers readable HTML and falls back to plain
+text. It keeps links, lists and table contents without fetching remote images.
+Tables marked as presentation or none preserve message blocks. Other multi-cell
+rows become text separated by pipes, with a slash for line breaks inside a cell.
+Merged cells, exact list styling and emphasis across blocks can lose formatting.
+This is a text conversion. It skips hidden attributes and inline display:none,
+without evaluating stylesheets. HTML over 100 levels deep raises a RangeError.
+The viewer has no revision marks. The converter labels inserted and struck text
+as “Inserted” and “Removed” and writes raised and lowered text as `^(...)`
+and `_(...)`. Treat this as a reading copy. Keep the original message separately
+if exact wording or layout is evidence.
+Render the result with `MarkdownDocument`. Use `RichTextEditor` only when editing.
+Client components can import `isPdfValue` and `PdfValue` from `arrusted/ui/documents`
+alongside `PdfAttachmentInput`.
+
+```tsx
+import { PdfAttachmentInput } from "arrusted/ui/documents";
+
+<PdfAttachmentInput
+  key={recordId}
+  value={attachment}
+  onChange={setAttachment}
+  onUpload={uploadPdf}
+  previewUrl={previewUrl}
+  downloadUrl={downloadUrl}
+/>
+```
+
+The app supplies `uploadPdf(file, signal)`. Authenticate the upload, verify the
+file on the server and return a `PdfValue` from `arrusted/data` with an immutable
+storage `key`, `filename`, positive `sizeBytes` and lowercase hex `sha256`.
+`isPdfValue` checks the shape only. Check access to that key when accepting
+the reference and when serving the file. Supply preview and download URLs for
+the current value only. A replacement gets a fresh key. Removing sets the
+reference to `null` and preserves the file for historical versions.
 
 ### UI value callbacks
 

@@ -237,6 +237,7 @@
   "dependencies": {
     "@heroicons/react": "catalog:",
     "@modelcontextprotocol/server": "catalog:",
+    "parse5": "8.1.1",
     "pg": "catalog:",
     "react-day-picker": "catalog:",
     "server-only": "catalog:",
