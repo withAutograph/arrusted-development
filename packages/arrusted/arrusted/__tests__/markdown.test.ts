@@ -182,3 +182,19 @@ test("whitespace between discarded elements cannot hide the next line", () => {
   expect(doc).toContain("<p><strong>Amount $500</strong></p>");
   expect(doc).toContain("Pay today");
 });
+
+test("hidden cells disappear while visible empty columns retain their position", () => {
+  const html =
+    '<table><tr><th>Item</th><th>Due</th><th>Paid</th></tr><tr><td>Work</td><td style="display:none">old</td><td>$500</td><td hidden>old</td><td></td></tr></table>';
+  expect(renderDocument(toMarkdown({ html }))).toContain(
+    "<p>Item | Due | Paid</p><p>Work | $500 |</p>",
+  );
+});
+
+test("keeps amounts, dates, addresses and ordinary punctuation searchable in storage", () => {
+  const text = "AT&T. Pay $17.50 (due 2027-01-05) to a.b@example.com - thanks!";
+  expect(toMarkdown({ text })).toBe(text);
+  const link = toMarkdown({ html: 'Important!<a href="/details">Read</a>' });
+  expect(renderDocument(link)).toContain('href="/details">Read</a>');
+  expect(toMarkdown({ html: "<p>" + text + "</p>" })).toBe(text);
+});

@@ -24,9 +24,11 @@ const inlineElements = new Set(
 
 function escapeText(value: string): string {
   return value
-    .replace(/&/g, "&amp;")
+    .replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);)/gi, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/[\\`*_{}[\]()#+\-.!|~>=]/g, (character) => `\\${character}`);
+    .replace(/[\\`*_[\]~]/g, "\\$&")
+    .replace(/^([ \t]*)([#>+=-])/gm, "$1\\$2")
+    .replace(/^([ \t]*\d{1,9})([.)])(?=\s|$)/gm, "$1\\$2");
 }
 
 function paragraph(value: string): string {
@@ -68,11 +70,20 @@ function renderList(node: HtmlElement, items: string[]): string {
   return paragraph(lines.join("\n"));
 }
 
+function isHidden(node: HtmlElement): boolean {
+  return node.attrs.some(
+    ({ name, value }) =>
+      name === "hidden" || (name === "style" && /(?:^|;)\s*display\s*:\s*none\b/i.test(value)),
+  );
+}
+
 function renderElement(node: HtmlElement, parts: string[], pre: boolean): string {
   // Drop HTML whitespace after block boundaries while joining siblings.
   // Indentation inside an already-rendered list belongs to Markdown.
   let content = "";
   for (const part of parts) {
+    // A literal exclamation before a generated link would create an image.
+    if (content.endsWith("!") && part.startsWith("[")) content += " ";
     content += !pre && content.endsWith("\n") ? part.replace(/^ +/, "") : part;
   }
   const tag = node.tagName;
@@ -95,7 +106,9 @@ function renderElement(node: HtmlElement, parts: string[], pre: boolean): string
   if (tag === "ul" || tag === "ol") return renderList(node, parts);
   if (tag === "tr") {
     const cells = node.childNodes.flatMap((child, index) => {
-      return "tagName" in child && (child.tagName === "td" || child.tagName === "th")
+      return "tagName" in child &&
+        (child.tagName === "td" || child.tagName === "th") &&
+        !isHidden(child)
         ? [parts[index]!.trim()]
         : [];
     });
@@ -164,10 +177,7 @@ function renderHtml(html: string): string {
     if (
       !("tagName" in node) ||
       ignoredElements.has(node.tagName) ||
-      node.attrs.some(
-        ({ name, value }) =>
-          name === "hidden" || (name === "style" && /(?:^|;)\s*display\s*:\s*none\b/i.test(value)),
-      ) ||
+      isHidden(node) ||
       node.namespaceURI !== "http://www.w3.org/1999/xhtml"
     )
       return "";
