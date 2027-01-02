@@ -1326,24 +1326,32 @@ test("historical import reviewers need access to both the existing and proposed 
     },
     { mode: "draft", preview: true },
   );
-  // Guard keys must stay stable across sessions and days, including for raw callers.
-  await expect(
-    ctx.transaction((db) =>
-      db.call("kernel_validate_change_set_dry_run", {
-        schema_revision_id: earlier.schemaRevisionId,
-        actor_id: db.actorId,
-        source_kind: db.sourceKind,
-        mode: "draft",
-        idempotency_key: randomUUID(),
-        writes: [
-          {
-            ...prepareRecordImport(target.definition, earlier.input).writes[0],
-            effective_start: "today",
-          },
-        ],
-      }),
-    ),
-  ).rejects.toMatchObject({ envelope: { code: "contract_validation_failed" } });
+  // Both opening rows and later updates require an unambiguous stored date.
+  const later = await applyRecordImport(
+    target.definition,
+    ctx,
+    { ...initial, requestId: randomUUID(), rows: [{ recordId: id, values: { score: "130" } }] },
+    { mode: "draft", preview: true },
+  );
+  for (const [preview, date] of [
+    [earlier, "today"],
+    [later, "2025-1-1"],
+  ] as const) {
+    const write = prepareRecordImport(target.definition, preview.input).writes[0]!;
+    expect(write.expected_version_id).toBeTruthy();
+    await expect(
+      ctx.transaction((db) =>
+        db.call("kernel_validate_change_set_dry_run", {
+          schema_revision_id: preview.schemaRevisionId,
+          actor_id: db.actorId,
+          source_kind: db.sourceKind,
+          mode: "draft",
+          idempotency_key: randomUUID(),
+          writes: [{ ...write, effective_start: date }],
+        }),
+      ),
+    ).rejects.toMatchObject({ envelope: { code: "contract_validation_failed" } });
+  }
   // A proposed ownership change must not grant permission for the next row.
   for (const [owner, firstDate, secondDate] of [
     ["Casey", "2020-01-01", "2021-01-01"],

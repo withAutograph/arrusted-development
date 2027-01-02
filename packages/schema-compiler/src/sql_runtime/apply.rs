@@ -3047,11 +3047,15 @@ begin
     end if;
     if write ? 'before_first' and (jsonb_typeof(write->'before_first') <> 'boolean'
       or (write->'before_first' = 'true'::jsonb and (write->>'expected_version_id' is null or tombstone
-        or write#>>'{record_key,type}' is distinct from 'record_id'
-        or write->'effective_start' is distinct from to_jsonb(effective_start)))) then
+        or write#>>'{record_key,type}' is distinct from 'record_id'))) then
       perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].before_first', 'invalid_backfill_guard');
     end if;
     if write ? 'expected_version_id' and write->'expected_version_id' <> 'null'::jsonb then
+      -- Draft review keys the saved version by the same calendar date as the stored row.
+      if effective_start is null or not isfinite(effective_start)
+        or write->'effective_start' is distinct from to_jsonb(effective_start) then
+        perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].effective_start', 'invalid_effective_start', 'Use YYYY-MM-DD for the effective date.');
+      end if;
       if jsonb_typeof(write->'expected_version_id') <> 'string' then
         perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].expected_version_id', 'invalid_expected_version_id', 'expected_version_id must be a UUID');
       end if;
