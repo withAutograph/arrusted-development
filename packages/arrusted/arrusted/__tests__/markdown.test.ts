@@ -130,3 +130,21 @@ test("heading and image-button links retain their destinations and text without 
   expect(doc).toContain('href="/invoice">View invoice</a>');
   expect(doc).not.toContain("track.gif");
 });
+
+test("a line break within a cell leaves neighboring empty columns in place", () => {
+  const html =
+    "<table><tr><th>Item</th><th>Paid</th><th>Due</th></tr><tr><td>Consulting<br>January</td><td></td><td>$500</td></tr></table>";
+  const doc = renderDocument(toMarkdown({ html }));
+  expect(doc).toContain("<p>Item | Paid | Due</p><p>Consulting / January |  | $500</p>");
+});
+
+test("unknown blocks separate amounts and inline markup preserves words", () => {
+  const html = "<menu><li>17</li><li>200</li></menu><section>re<span>ceipt</span></section>";
+  expect(renderDocument(toMarkdown({ html }))).toContain("<p>17</p><p>200</p><p>receipt</p>");
+});
+
+test("a layout table with a spacer preserves the message structure", () => {
+  const html =
+    '<table role="presentation"><tr><td></td><td><h2>Invoice</h2><p>Pay today</p></td></tr></table>';
+  expect(renderDocument(toMarkdown({ html }))).toContain("<h2>Invoice</h2><p>Pay today</p>");
+});

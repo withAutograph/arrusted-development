@@ -640,6 +640,9 @@ router's link in a client component.
 On the server, call `toMarkdown({ html, text })` from `arrusted/import/server`
 with the decoded message body. It prefers readable HTML and falls back to plain
 text. It keeps links, lists and table contents without fetching remote images.
+Tables marked as presentation or none preserve message blocks. Other multi-cell
+rows become text separated by pipes, with a slash for line breaks inside a cell.
+Merged cells, exact list styling and emphasis across blocks can lose formatting.
 This is a text conversion. It skips hidden attributes and inline display:none,
 without evaluating stylesheets. HTML over 100 levels deep raises a RangeError.
 Keep the original message separately if exact wording or layout is evidence.

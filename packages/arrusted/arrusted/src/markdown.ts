@@ -14,34 +14,13 @@ const ignoredElements = new Set([
   "template",
   "title",
 ]);
-const paragraphElements = new Set([
-  "address",
-  "article",
-  "aside",
-  "blockquote",
-  "caption",
-  "center",
-  "dd",
-  "details",
-  "div",
-  "dl",
-  "dt",
-  "fieldset",
-  "figcaption",
-  "figure",
-  "footer",
-  "form",
-  "hgroup",
-  "legend",
-  "nav",
-  "header",
-  "main",
-  "p",
-  "pre",
-  "section",
-  "summary",
-  "table",
-]);
+// Keep words split across inline markup intact. Unknown containers separate
+// blocks by default, so adjacent amounts cannot accidentally become one.
+const inlineElements = new Set(
+  "abbr bdi bdo cite code data del dfn font ins kbd label mark q ruby rt rp s samp small span strike sub sup time tt u var wbr".split(
+    " ",
+  ),
+);
 
 function escapeText(value: string): string {
   return value
@@ -104,9 +83,25 @@ function renderElement(node: HtmlElement, parts: string[]): string {
         : [];
     });
     if (!cells.some(Boolean)) return "";
-    // Layout tables can hold the entire email, including its original paragraphs and lists.
-    const separator = cells.some((cell) => cell.includes("\n")) ? "\n\n" : " | ";
-    return paragraph(cells.join(separator));
+    const parent = node.parentNode;
+    const table =
+      parent && "tagName" in parent && parent.tagName === "table"
+        ? parent
+        : parent && "parentNode" in parent
+          ? parent.parentNode
+          : null;
+    if (
+      table &&
+      "tagName" in table &&
+      table.attrs.some(
+        (attr) => attr.name === "role" && ["presentation", "none"].includes(attr.value),
+      )
+    )
+      return paragraph(cells.filter(Boolean).join("\n\n"));
+    // A single layout cell can contain the entire message. In data rows,
+    // keep empty columns and separate lines inside a cell from column breaks.
+    if (cells.length === 1) return paragraph(cells[0]!);
+    return paragraph(cells.map((cell) => cell.replace(/\n+/g, " / ")).join(" | "));
   }
   if (/^h[1-6]$/.test(tag)) {
     const heading = content.trim().replace(/\s+/g, " ");
@@ -134,7 +129,7 @@ function renderElement(node: HtmlElement, parts: string[]): string {
         `${prefix}[${line.trimEnd()}](${target})${line.slice(line.trimEnd().length)}`,
     );
   }
-  return paragraphElements.has(tag) ? paragraph(content) : content;
+  return inlineElements.has(tag) ? content : paragraph(content);
 }
 
 function renderHtml(html: string): string {
