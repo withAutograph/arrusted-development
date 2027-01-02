@@ -95,7 +95,7 @@ function renderElement(node: HtmlElement, parts: string[], pre: boolean): string
     return value ? `${tag === "sup" ? "^" : "\\_"}(${value})` : content;
   }
   if (tag === "del" || tag === "s" || tag === "strike" || tag === "ins") {
-    if (!content.trim()) return "";
+    if (!content.trim()) return content;
     const label = tag === "ins" ? "Inserted" : "Removed";
     return content
       .trim()

@@ -158,6 +158,10 @@ test("separates superseded values from their replacements", () => {
   expect(doc).toContain("(Removed: 500)  (Inserted: 300)");
   expect(doc).toContain("(Removed: $50)  $30");
   expect(doc).toContain("(Removed: Old) New");
+  for (const tag of ["del", "s", "strike", "ins"]) {
+    const spaced = toMarkdown({ html: `<p>Pay 17<${tag}>&nbsp;</${tag}>200</p>` });
+    expect(renderDocument(spaced)).toMatch(/Pay 17\s200/);
+  }
   const terms = renderDocument(
     toMarkdown({
       html: "<del><p>Old terms</p><p>$500</p></del><ins><p>New terms</p><p>$300</p></ins>",
