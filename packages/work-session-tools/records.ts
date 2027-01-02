@@ -10,7 +10,7 @@ import type {
   DataField,
   DataModel,
 } from "@autograph/generated-app-runtime/data";
-import type { FieldValue, RowVersionWrite } from "../contracts/index";
+import type { FieldValue, RecordKey, RowVersionWrite } from "../contracts/index";
 import { ImportRowError, isValidIsoDate } from "./import/mapping";
 import { batchMatchKey, readExactMatches, readUniqueMatches } from "./import/matches";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
@@ -289,6 +289,7 @@ type ImportBaseline = {
   record_id: string;
   version_id?: string;
   values?: Record<string, FieldValue>;
+  many_relations?: Record<string, string[]>;
 };
 
 export type ComparedImportRow = RecordImportRow & {
@@ -315,6 +316,12 @@ function sameDecimal(stored: string, value: string) {
   }
 }
 
+function canonicalKey(key: RecordKey) {
+  return key?.type === "record_id" && typeof key.value === "string"
+    ? { ...key, value: key.value.toLowerCase() }
+    : key;
+}
+
 function sameCell(before: FieldValue | undefined, after: FieldValue | undefined) {
   // A noncanonical wire envelope must reach kernel validation even if the value matches.
   if (after && Object.keys(after).some((key) => key !== "type" && key !== "value")) return false;
@@ -328,16 +335,12 @@ function sameCell(before: FieldValue | undefined, after: FieldValue | undefined)
       isDeepStrictEqual(before.value, { ...rate, amount: before.value.amount })
     );
   }
-  if (
-    before?.type === "relation" &&
-    after?.type === "relation" &&
-    after.value?.type === "record_id" &&
-    typeof after.value.value === "string"
-  )
-    return isDeepStrictEqual(before.value, {
-      ...after.value,
-      value: after.value.value.toLowerCase(),
-    });
+  if (before?.type === "relation" && after?.type === "relation")
+    return isDeepStrictEqual(before.value, canonicalKey(after.value));
+  if (before?.type === "relation_list" && after?.type === "relation_list")
+    return (
+      Array.isArray(after.value) && isDeepStrictEqual(before.value, after.value.map(canonicalKey))
+    );
   if (before?.type === "datetime" && after?.type === "datetime") {
     // Only compare valid instants. Leave malformed input for the ordinary kernel validation.
     const value = after.value;
@@ -363,7 +366,10 @@ function compareImportRow(
   const previousValues: Record<string, unknown> = Object.create(null);
   const changedFields: string[] = [];
   for (const field of Object.keys(row.values)) {
-    const before = baseline.values?.[field];
+    const links = baseline.many_relations?.[field];
+    const before: FieldValue | undefined = Array.isArray(links)
+      ? { type: "relation_list", value: links.map((value) => ({ type: "record_id", value })) }
+      : baseline.values?.[field];
     const after = write.values?.[field];
     if (sameCell(before, after)) continue;
     changedFields.push(field);

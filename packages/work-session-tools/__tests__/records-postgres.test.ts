@@ -904,7 +904,7 @@ test("mapped structured values reject encoded clears and compare equivalent inst
       {id:"rate",label:"Rate",type:"money_rate"},
       {id:"parent",label:"Parent",type:"relation",target_model:"item"},
       {id:"tags",label:"Tags",type:"text_list"}
-    ]}`,
+    ],many_relations:[{id:"links",label:"Links",target_model:"item"}]}`,
   );
   const context = human(target);
   const asOf = "2027-01-02";
@@ -912,10 +912,12 @@ test("mapped structured values reject encoded clears and compare equivalent inst
     model: "item",
     asOf,
     requestId: randomUUID(),
-    rows: [{ values: { owner: "person" } }],
+    rows: [{ values: { owner: "person" } }, { values: { owner: "other" } }],
   };
   await applyRecordImport(target.definition, context, createParent);
-  const parent = prepareRecordImport(target.definition, createParent).writes[0]!.new_record_id!;
+  const parents = prepareRecordImport(target.definition, createParent).writes;
+  const parent = parents[0]!.new_record_id!;
+  const other = parents[1]!.new_record_id!;
   const rate = { amount: "10", currency: "USD", period: "hourly" };
   await applyRecordImport(target.definition, context, {
     model: "entry",
@@ -928,11 +930,26 @@ test("mapped structured values reject encoded clears and compare equivalent inst
           amount: "100",
           rate,
           parent,
+          links: [parent, other],
           tags: ["original"],
           posted: "2027-01-02T12:00:00.000Z",
         },
       },
     ],
+  });
+  const links = (ids: string[]) =>
+    previewMappedImport(target.definition, context, {
+      asOf,
+      mapping: { model: "entry", columns: { Code: "code", Links: "links" }, matchBy: "code" },
+      rows: [{ Code: "A", Links: JSON.stringify(ids) }],
+    });
+  expect(await links([parent.toUpperCase(), other])).toMatchObject({
+    ok: true,
+    preview: { count: 0 },
+  });
+  expect(await links([other, parent])).toMatchObject({
+    ok: true,
+    preview: { previewRows: [{ changedFields: ["links"] }] },
   });
   const batch = (amount: string, price: string | object, mixed = false) =>
     previewMappedImport(target.definition, context, {
