@@ -1155,6 +1155,13 @@ requires a new preview. Keep the entire frozen request for retries. Run
 `arrusted migrate` after upgrading before using the new backfill guard.
 Many distinct dates or record histories can slow preview.
 
+If your app sends raw writes under a declared access policy, check pending
+drafts and outstanding retries before upgrading. For a given record ID,
+use version checks on every date or none. Use YYYY-MM-DD for checked dates.
+Older requests that mix checked and unchecked dates on one record or use
+nonstandard checked dates can fail review or receipt lookup after migration.
+Reconcile any uncertain outcome before submitting a replacement.
+
 Connected agents can use `open_importer` with `effectiveStartColumn`.
 The older `propose_records` and `import_csv` proposal tools use the session
 date. Custom preview actions should forward `resolvedLabelsByDate` to show

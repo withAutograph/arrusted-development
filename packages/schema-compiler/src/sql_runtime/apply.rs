@@ -2693,9 +2693,6 @@ begin
   if jsonb_typeof(coalesce(writes, 'null'::jsonb)) <> 'array' or jsonb_array_length(writes) = 0 then
     perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes', 'empty_writes', 'apply must include at least one write');
   end if;
-  if not kernel_apply_consistent_versions(writes) then
-    perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes', 'inconsistent_version_guards', 'For a version-checked record, supply the reviewed version and a YYYY-MM-DD date for every update.');
-  end if;
 
   perform set_config('kernel.app_id', app_id, true);
   perform set_config('kernel.customer_id', customer_id, true);
@@ -4339,6 +4336,11 @@ begin
             ) written where written.field_id<>'__lookup_lifecycle') end)));
     end if;
   end loop;
+  -- Apply the batch rule after individual checks so a stale version still
+  -- reports its ordinary conflict. Failure rolls back the entire batch.
+  if policy_declared and not installer_seed and not kernel_apply_consistent_versions(original_writes) then
+    perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes', 'inconsistent_version_guards', 'For a version-checked record, supply the reviewed version and a YYYY-MM-DD date for every update.');
+  end if;
   if request_mode='draft' then
     update change_set set written_fields=draft_written
     where change_set.id=apply_runtime.change_set_id and change_set.app_id=apply_runtime.app_id
