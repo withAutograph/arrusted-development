@@ -1097,9 +1097,21 @@ when a date is just a fact about the record, such as an original opening date.
 For example, set `effectiveStartColumn: "Changed on"` in an `ImportMapping`,
 or supply `effectiveStart` on an individual `RecordImportRow`. This dates
 **both creates and updates**. The one exception is a new `timeless` record,
-which always starts on 1900-01-01. To use the import's `asOf` date, leave a mapped
-CSV cell blank or omit `effectiveStart` from a direct row.
-Use YYYY-MM-DD. Preview flags invalid dates and missing mapped columns.
+which always starts on 1900-01-01. With no mapped date column, the import uses
+`asOf`. **Existing mappings** now need `useImportDateForBlanks: true` to
+use `asOf` for blank mapped dates. Otherwise these rows need a date.
+Use YYYY-MM-DD. Correct malformed dates even when fallback is enabled.
+
+For a mixed file, prepare one date per row. Optional `changeLabelColumn`
+and `dateSourceColumn` name columns containing short descriptions such as
+“Hire” and “Start date”. Only the mapped date determines when the row takes
+effect. Edit a date in the preview table to check matching again before Save.
+Use a stable key and check for moves between dates before loading events.
+
+As before, mapped source blanks and nulls omit a field. They never erase
+stored values. For an explicit clear, pass a typed `RecordImportRow` with
+`values: { score: null }` and a known `recordId` through `applyRecordImport`
+with `preview: true`. Save its frozen input with the same mode and schema revision.
 
 Matching and relationship resolution use each row's date.
 For dated targets, establish the relevant history before importing links.
@@ -1291,7 +1303,11 @@ Existing accounts, passwords and memberships stay in place, so nobody needs to b
 - **Scheduled jobs that retry.** `importRecords()` is for one-off sends.
   Repeating it can return `idempotency_conflict` even with the same request ID,
   because the first save changed the record version. Use `previewMappedImport`
-  once. Persist the resolved input, schema revision, mode, change type and run
+  once. On success, display `preview.previewRows` (including unchanged rows).
+  `preview.writeRowNumbers` maps each write to its one-based input row.
+  **If `preview.count === 0`, stop without calling Save.** A fresh no-op
+  preview cannot recover a lost receipt. Otherwise persist the resolved
+  input, schema revision, mode, change type and run
   ID on your job record before dispatch. Use `applyRecordImport` with that exact
   request and the same actor and run on every attempt.
 
@@ -1313,7 +1329,8 @@ Existing accounts, passwords and memberships stay in place, so nobody needs to b
   that identifies those tables during upgrade.
 - For `importRecords()`, check `mode` on an `imported` receipt. A `draft` was
   submitted for review, while `mainline` went live immediately. For
-  `needs_mapping`, use `rowNumbers` (one-based), `unmappedColumns`, `issues`
+  `unchanged`, all matched values already agree and no change set was created.
+  For `needs_mapping`, use `rowNumbers` (one-based), `unmappedColumns`, `issues`
   and `reasons`. Load rows, headers and the saved mapping from your app.
   Diagnostics omit samples, mapping contents, raw values and raw issue messages.
 - Upgrade servers running PostgreSQL 15 or earlier before migrating to 0.3.

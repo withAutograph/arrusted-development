@@ -277,10 +277,13 @@ describe("DataImporter UI", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Apply corrections and recheck" }));
     const remaining = within(await screen.findByTestId("import-preview"));
+    const numberColumn = remaining
+      .getAllByRole("columnheader")
+      .indexOf(remaining.getByRole("columnheader", { name: "Data row" }));
     const rowNumbers = remaining
       .getAllByRole("row")
       .slice(1)
-      .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+      .map((row) => within(row).getAllByRole("cell")[numberColumn]?.textContent);
     expect(rowNumbers).toEqual(heldNumbers.map(String));
     expect(onPreview.mock.lastCall?.[0]).toEqual({
       mapping: shipmentMapping,
@@ -415,6 +418,7 @@ describe("DataImporter UI", () => {
 
   const modes = ["draft", "mainline"] as const;
   it.each(modes)("retries %s after uncertain Save", async (mode) => {
+    const onPreviewSummary = vi.fn();
     const saveLabel = mode === "draft" ? "Save drafts" : "Apply records";
     const destination =
       mode === "draft"
@@ -440,6 +444,7 @@ describe("DataImporter UI", () => {
         mode={mode}
         model={dealModel}
         models={[dealModel]}
+        onPreviewSummary={onPreviewSummary}
         onPreview={onPreview}
         onSave={onSave}
       />,
@@ -469,6 +474,7 @@ describe("DataImporter UI", () => {
     fireEvent.click(screen.getByRole("button", { name: saveLabel }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Retry same save" })).toBeTruthy();
+      expect(onPreviewSummary).toHaveBeenLastCalledWith(null);
     });
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toContain("Network timeout");
@@ -746,7 +752,7 @@ describe("DataImporter UI", () => {
     );
   });
 
-  it("allows picking a dual-use effective date column and shows resolved effective dates in preview", async () => {
+  it("opts into blank-date fallback and rechecks a manual date without changing its business field", async () => {
     const employeeModel: DataModel = {
       id: "employee",
       name: "Employee",
@@ -770,28 +776,51 @@ describe("DataImporter UI", () => {
       ],
       relations: [],
     };
-    const onPreview = vi.fn().mockResolvedValue({
-      ok: true,
-      schemaRevisionId: "12",
-      rows: [
-        { effectiveStart: "2024-03-15", values: { name: "Ada", hired_on: "2024-03-15" } },
-        { values: { name: "Ben" } },
-      ],
-      frozenInput: { model: "employee", requestId: "req-date", rows: [] },
-    });
+    const frozenInput = { model: "employee", requestId: "req-date", rows: [] };
+    const editedInput = { ...frozenInput, requestId: "req-edited-date" };
+    const onPreview = vi
+      .fn<DataImporterProps["onPreview"]>()
+      .mockResolvedValueOnce({
+        ok: true,
+        schemaRevisionId: "12",
+        rows: [
+          { effectiveStart: "2024-03-15", values: { name: "Ada", hired_on: "2024-03-15" } },
+          { values: { name: "Ben" } },
+        ],
+        frozenInput,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        schemaRevisionId: "12",
+        rows: [
+          { effectiveStart: "2024-01-01", values: { name: "Ada", hired_on: "2024-03-15" } },
+          { values: { name: "Ben" } },
+        ],
+        frozenInput: editedInput,
+      });
+    const onSave = vi.fn<DataImporterProps["onSave"]>().mockResolvedValue({ ok: true, count: 2 });
+    const onPreviewSummary = vi.fn();
 
     render(
       <DataImporter
         asOf="2026-12-25"
         initialMapping={{
           model: "employee",
+          effectiveStartColumn: "original_date",
+          dateSourceColumn: "Reason",
+          useImportDateForBlanks: JSON.parse('"false"'),
           columns: { Name: "name", hire_date: "hired_on" },
         }}
         initialSource={{
           fileName: "employees.csv",
-          headers: ["Name", "hire_date"],
+          headers: ["Name", "hire_date", "original_date", "Reason"],
           rows: [
-            { Name: "Ada", hire_date: "2024-03-15" },
+            {
+              Name: "Ada",
+              hire_date: "2024-03-15",
+              original_date: "2024-01-02",
+              Reason: "Original date",
+            },
             { Name: "Ben", hire_date: "" },
           ],
         }}
@@ -799,10 +828,15 @@ describe("DataImporter UI", () => {
         model={employeeModel}
         models={[employeeModel]}
         onPreview={onPreview}
-        onSave={vi.fn()}
+        onPreviewSummary={onPreviewSummary}
+        onSave={onSave}
       />,
     );
 
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", { name: /for blank effective dates/u })
+        .checked,
+    ).toBe(false);
     // Choose `hire_date` as Effective date column while keeping it mapped to `hired_on`.
     fireEvent.change(screen.getByLabelText("Effective date column"), {
       target: { value: "hire_date" },
@@ -813,22 +847,72 @@ describe("DataImporter UI", () => {
     expect((screen.getByLabelText("Effective date column") as HTMLSelectElement).value).toBe(
       "hire_date",
     );
+    const fallback = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: /for blank effective dates/u,
+    });
+    expect(fallback.checked).toBe(false);
+    fireEvent.click(fallback);
 
     fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
     await waitFor(() => expect(onPreview).toHaveBeenCalledOnce());
     expect(onPreview.mock.calls[0]?.[0].mapping).toEqual({
       model: "employee",
-      columns: { Name: "name", hire_date: "hired_on" },
+      columns: { Name: "name", hire_date: "hired_on", original_date: "", Reason: "" },
       effectiveStartColumn: "hire_date",
+      useImportDateForBlanks: true,
     });
 
+    expect(onPreview.mock.calls[0]![0].mapping.dateSourceColumn).toBeUndefined();
     const preview = screen.getByTestId("import-preview");
     expect(preview.textContent).toContain("Effective date");
     expect(preview.textContent).toContain("2024-03-15");
     expect(preview.textContent).toContain("2026-12-25");
+    expect(within(preview).getByText("Import date (blank fallback)")).toBeTruthy();
+    await waitFor(() =>
+      expect(onPreviewSummary).toHaveBeenLastCalledWith(
+        "2 new, 0 updated, 0 unchanged, 0 left out",
+      ),
+    );
+
+    fireEvent.click(
+      within(preview).getByRole("button", { name: "Edit effective date for data row 1" }),
+    );
+    const save = within(preview).getByRole<HTMLButtonElement>("button", { name: "Save drafts" });
+    expect(save.disabled).toBe(true);
+    expect(onPreviewSummary).toHaveBeenLastCalledWith(null);
+    fireEvent.click(save);
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.change(within(preview).getByLabelText("Effective date for data row 1"), {
+      target: { value: "2024-01-01" },
+    });
+    fireEvent.click(within(preview).getByRole("button", { name: "Recheck date" }));
+    expect(screen.queryByRole("button", { name: "Save drafts" })).toBeNull();
+    expect(await screen.findByText("Manual override")).toBeTruthy();
+    const editedRequest = onPreview.mock.calls[1]![0];
+    const overrideColumn = editedRequest.mapping.effectiveStartColumn!;
+    expect(overrideColumn).not.toBe("hire_date");
+    expect(editedRequest.mapping.columns).toEqual({
+      Name: "name",
+      hire_date: "hired_on",
+      original_date: "",
+      Reason: "",
+    });
+    expect(editedRequest.rows).toEqual([
+      {
+        Name: "Ada",
+        hire_date: "2024-03-15",
+        original_date: "2024-01-02",
+        Reason: "Original date",
+        [overrideColumn]: "2024-01-01",
+      },
+      { Name: "Ben", hire_date: "", [overrideColumn]: "" },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Save drafts" }));
+    await screen.findByRole("status");
+    expect(onSave.mock.calls[0]?.[0].input).toBe(editedInput);
   });
 
-  it("renders date-scoped relation labels from resolvedLabelsByDate for the same target UUID", async () => {
+  it("uses row dates for relation labels when new timeless records display a fixed first date", async () => {
     const deptUuid = "11111111-1111-4111-8111-111111111111";
     const departmentModel: DataModel = {
       id: "department",
@@ -842,6 +926,7 @@ describe("DataImporter UI", () => {
     const employeeModel: DataModel = {
       id: "employee",
       name: "Employee",
+      temporal: "timeless",
       fields: [
         { id: "name", name: "name", label: "Name", type: "text", required: true, readOnly: false },
         {
@@ -907,6 +992,10 @@ describe("DataImporter UI", () => {
     expect(rows[0]?.textContent).not.toContain("Revenue Ops");
     expect(rows[1]?.textContent).toContain("Revenue Ops");
     expect(rows[1]?.textContent).not.toContain("Old Sales");
+    for (const row of rows) {
+      expect(row.textContent).toContain("1900-01-01");
+      expect(row.textContent).toContain("Fixed first date");
+    }
   });
 
   it("keeps unresolved_relation issues distinct when the same raw value fails on different effective dates", async () => {
@@ -1034,7 +1123,13 @@ describe("DataImporter UI", () => {
       ok: true,
       schemaRevisionId: "14",
       rows: [
-        { effectiveStart: "2024-03-15", values: { name: "Ada", department: deptUuid } },
+        {
+          recordId: "existing",
+          effectiveStart: "2024-03-15",
+          values: { name: "Ada", department: deptUuid },
+          changedFields: ["department"],
+          previousValues: {},
+        },
         { effectiveStart: "2025-07-01", values: { name: "Ben", department: deptUuid } },
       ],
       frozenInput: { model: "employee", requestId: "req-mixed-labels", rows: [] },
@@ -1074,9 +1169,202 @@ describe("DataImporter UI", () => {
 
     const rows = screen.getByTestId("import-preview").querySelectorAll("tbody tr");
     expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).not.toContain("Before:");
     expect(rows[0]?.textContent).toContain(deptUuid);
     expect(rows[0]?.textContent).not.toContain("Revenue Ops");
     expect(rows[1]?.textContent).toContain("Revenue Ops");
+  });
+
+  it("filters unchanged rows and shows authorized differences using the original row numbers", async () => {
+    const newWarehouse = "22222222-2222-4222-8222-222222222222";
+    const frozenInput = { requestId: "only-one-write" };
+    const onSave = vi.fn<DataImporterProps["onSave"]>().mockResolvedValue({
+      ok: false,
+      error: "Row 1: Permission changed",
+    });
+    const onPreviewSummary = vi.fn();
+    render(
+      <DataImporter
+        asOf="2026-12-25"
+        initialSource={{
+          fileName: "shipments.csv",
+          headers: ["Title", "Warehouse", "When", "Change label", "Date caption"],
+          rows: [
+            { Title: "Same", Warehouse: "East", When: "2026-12-01" },
+            {
+              Title: "Corrected",
+              Warehouse: "East",
+              When: "2026-12-02",
+              "Change label": "Dispatch correction",
+              "Date caption": "Dispatch date",
+            },
+          ],
+        }}
+        initialMapping={{
+          ...shipmentMapping,
+          effectiveStartColumn: "When",
+          changeLabelColumn: "Change label",
+          dateSourceColumn: "Date caption",
+        }}
+        mode="draft"
+        model={shipmentModel}
+        models={[shipmentModel, warehouseModel]}
+        onPreview={async () => ({
+          ok: true,
+          schemaRevisionId: "21",
+          frozenInput,
+          writeRowNumbers: [2],
+          rows: [
+            { recordId: "same", values: { title: "Same" }, changedFields: [] },
+            {
+              recordId: "changed",
+              effectiveStart: "2026-12-02",
+              values: { title: "Corrected", warehouse: newWarehouse },
+              changedFields: ["warehouse", "title"],
+              // A custom preview host may supply a prior relation ID. Never show it.
+              previousValues: {
+                title: "Earlier title",
+                warehouse: "11111111-1111-4111-8111-111111111111",
+              },
+            },
+          ],
+          resolvedLabelsByDate: { "2026-12-02": { warehouse: { [newWarehouse]: "East" } } },
+        })}
+        onPreviewSummary={onPreviewSummary}
+        onSave={onSave}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    const preview = within(await screen.findByTestId("import-preview"));
+    expect(
+      preview
+        .getAllByRole("columnheader")
+        .slice(0, 2)
+        .map((header) => header.textContent),
+    ).toEqual(["Change", "Effective date"]);
+    expect(onPreviewSummary).toHaveBeenLastCalledWith("0 new, 1 updated, 1 unchanged, 0 left out");
+    expect(preview.getByText("Update")).toBeTruthy();
+    expect(preview.getByText("Dispatch correction")).toBeTruthy();
+    expect(preview.getByRole("option", { name: "Dispatch correction (1)" })).toBeTruthy();
+    expect(preview.getByText("Dispatch date")).toBeTruthy();
+    expect(preview.getByText("Before: Earlier title")).toBeTruthy();
+    expect(preview.queryByText(/11111111-1111-4111-8111-111111111111/u)).toBeNull();
+    expect(preview.getByText("East")).toBeTruthy();
+    const filter = preview.getByLabelText("Filter by change");
+    fireEvent.change(filter, { target: { value: "label:Dispatch correction" } });
+    expect(preview.getByText("Corrected")).toBeTruthy();
+    expect(preview.queryByText("Same")).toBeNull();
+    fireEvent.change(filter, { target: { value: "unchanged" } });
+    expect(preview.getByText("Same")).toBeTruthy();
+    expect(preview.queryByText("Corrected")).toBeNull();
+    fireEvent.click(preview.getByRole("button", { name: "Save drafts" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Row 2: Permission changed");
+    expect(onSave.mock.calls[0]?.[0].input).toBe(frozenInput);
+  });
+
+  it("disables Save for an entirely unchanged preview", async () => {
+    const onSave = vi.fn();
+    render(
+      <DataImporter
+        asOf="2026-12-25"
+        initialSource={{ fileName: "notes.csv", headers: ["Title"], rows: [{ Title: "Old" }] }}
+        mode="draft"
+        model={noteModel}
+        models={[noteModel]}
+        onPreview={async () => ({
+          ok: true,
+          schemaRevisionId: "21",
+          frozenInput: { requestId: "no-writes" },
+          writeRowNumbers: [],
+          rows: [{ recordId: "same", values: { title: "Old" }, changedFields: [] }],
+        })}
+        onSave={onSave}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    const save = await screen.findByRole<HTMLButtonElement>("button", { name: "Save drafts" });
+    expect(save.disabled).toBe(true);
+    expect(screen.getByText("No changes to submit.")).toBeTruthy();
+    fireEvent.click(save);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("keeps date overrides tied to file rows across partial preview and corrections", async () => {
+    const rows = [
+      { Title: "Ready", When: "2026-12-01", __arrusted_effective_date: "Unrelated source" },
+      { Title: "Held", When: "", __arrusted_effective_date: "Other source" },
+    ];
+    const onPreview = vi.fn<DataImporterProps["onPreview"]>(async ({ rows, mapping }) => {
+      const column = mapping.effectiveStartColumn!;
+      const issues = rows.flatMap((row, index): ImportMappingIssue[] =>
+        row[column]
+          ? []
+          : [
+              {
+                code: "invalid_effective_start",
+                column,
+                fieldId: "$effectiveStart",
+                row: index + 1,
+                message: `Row ${index + 1}: fill in "${column}".`,
+              },
+            ],
+      );
+      const error = issues[0]?.message;
+      if (error) return { ok: false, error, issues };
+      return {
+        ok: true,
+        schemaRevisionId: "21",
+        frozenInput: { requestId: "partial-dates", rows },
+        rows: rows.map((row) => ({ effectiveStart: row[column], values: { title: row.Title } })),
+      };
+    });
+    const onSave = vi.fn<DataImporterProps["onSave"]>().mockResolvedValue({ ok: true, count: 1 });
+    render(
+      <DataImporter
+        asOf="2026-12-25"
+        initialMapping={{
+          model: "note",
+          columns: { Title: "title" },
+          effectiveStartColumn: "When",
+        }}
+        initialSource={{ fileName: "notes.csv", headers: Object.keys(rows[0]!), rows }}
+        mode="draft"
+        model={noteModel}
+        models={[noteModel]}
+        onPreview={onPreview}
+        onSave={onSave}
+      />,
+    );
+    const leaveOut = { name: "Leave out 1 and preview 1 row" };
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    fireEvent.click(await screen.findByRole("button", leaveOut));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit effective date for data row 1" }),
+    );
+    fireEvent.change(screen.getByLabelText("Effective date for data row 1"), {
+      target: { value: "2026-11-20" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Recheck date" }));
+    // A new effective date can change which identity a relation matches.
+    // Run duplicate checks against the full source before offering a subset again.
+    fireEvent.click(await screen.findByRole("button", leaveOut));
+    expect(onPreview.mock.calls[2]![0].rows).toHaveLength(2);
+    expect(await screen.findByText("Manual override")).toBeTruthy();
+    const partialRequest = onPreview.mock.lastCall![0];
+    const overrideColumn = partialRequest.mapping.effectiveStartColumn!;
+    expect(overrideColumn).not.toBe("__arrusted_effective_date");
+    expect(partialRequest.rows).toEqual([{ ...rows[0], [overrideColumn]: "2026-11-20" }]);
+    fireEvent.click(screen.getByRole("button", { name: "Save drafts" }));
+    expect((await screen.findByRole("status")).textContent).toContain("1 row not submitted");
+    fireEvent.change(screen.getByLabelText("Effective date for data row 2"), {
+      target: { value: "2026-11-25" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply corrections and recheck" }));
+    expect(await screen.findByText("Manual override")).toBeTruthy();
+    expect(onPreview.mock.lastCall![0].rows).toEqual([
+      { ...rows[1], [overrideColumn]: "2026-11-25" },
+    ]);
+    expect(screen.queryByText("Ready")).toBeNull();
   });
 
   it("preserves a missing initialMapping.effectiveStartColumn and warns until the user replaces or clears it", async () => {

@@ -16,6 +16,7 @@ import {
   eligibleRelationLookupFields,
   fieldDisplayLabel,
   inspectMappingDiagnostics,
+  isValidIsoDate,
   suggestImportMapping,
   uniqueMatchFields,
   type ImportMapping,
@@ -44,6 +45,10 @@ export type DataImporterPreviewRow = {
   recordId?: string;
   effectiveStart?: string;
   values: Record<string, unknown>;
+  /** Changed mapped fields. An empty array on a matched row denotes a verified no-op. */
+  changedFields?: string[];
+  /** Values readable by the preview actor at the effective date. */
+  previousValues?: Record<string, unknown>;
 };
 
 export type DataImporterPreviewPayload = {
@@ -58,6 +63,8 @@ export type DataImporterPreviewResult =
       ok: true;
       schemaRevisionId: string;
       rows: DataImporterPreviewRow[];
+      /** One-based submitted row positions retained in the frozen write. */
+      writeRowNumbers?: number[];
       /** Server-frozen RecordImport (including server-generated requestId) replayed verbatim on Save. */
       frozenInput: unknown;
       /** Display labels for resolved relation UUIDs, keyed by `fieldId -> { recordId -> label }`. */
@@ -113,12 +120,16 @@ export type DataImporterProps = {
   onComplete?: (result: { count: number; changeSetId?: number | string }) => void;
   /** Notifies the host whenever its own Table / Date / Entry method / Mode controls should lock. */
   onLockChange?: (locked: boolean) => void;
+  /** Counts only, cleared whenever there is no current preview to summarize. */
+  onPreviewSummary?: (summary: string | null) => void;
   className?: string;
 };
 
 type PreviewState = {
   /** Original data row numbers submitted to this preview, in order. */
   rowNumbers: number[];
+  /** Original data row numbers retained in the frozen write, in order. */
+  writeRowNumbers?: number[];
   /** Original data row numbers the person chose to leave out. */
   leftOutRows: number[];
   schemaRevisionId: string;
@@ -129,6 +140,71 @@ type PreviewState = {
   resolvedLabelsByDate?: Record<string, Record<string, Record<string, string>>>;
   mode: "mainline" | "draft";
 };
+
+const changeLabels = { new: "New record", update: "Update", unchanged: "Unchanged" } as const;
+type RowChange = keyof typeof changeLabels;
+
+function rowChange(row: DataImporterPreviewRow): RowChange {
+  if (!row.recordId) return "new";
+  return row.changedFields?.length === 0 ? "unchanged" : "update";
+}
+
+function sourceValue(row: Record<string, string> | undefined, column: string | undefined): string {
+  return row && column && Object.hasOwn(row, column) ? (row[column]?.trim() ?? "") : "";
+}
+
+function dateCaption(
+  mapping: ImportMapping | null,
+  sourceRow: Record<string, string> | undefined,
+  hasOverride: boolean,
+): string {
+  if (hasOverride) return "Manual override";
+  const dateColumn = mapping?.effectiveStartColumn;
+  if (sourceRow && dateColumn && !sourceValue(sourceRow, dateColumn)) {
+    return "Import date (blank fallback)";
+  }
+  return sourceValue(sourceRow, mapping?.dateSourceColumn) || dateColumn || "Import date";
+}
+
+const changeColumn = "sticky left-0 w-[6.5rem] min-w-[6.5rem] max-w-[6.5rem]";
+const dateColumn = "sticky left-[6.5rem] w-[9.5rem] min-w-[9.5rem] max-w-[9.5rem]";
+const previewHeader =
+  "border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] px-3 py-2 font-[var(--font-weight-medium)]";
+const previewCell = "border-b border-[var(--color-border-subtle)] px-3 py-1.5 align-top";
+
+function previewInput(
+  source: LoadedCsvSource,
+  mapping: ImportMapping,
+  dateOverrides: ReadonlyMap<number, string>,
+  asOf: string,
+): Pick<DataImporterPreviewPayload, "mapping" | "rows"> {
+  const dateColumn = mapping.effectiveStartColumn;
+  if (
+    !source.rowNumbers.some((number) => dateOverrides.has(number)) ||
+    (dateColumn && !source.headers.includes(dateColumn))
+  ) {
+    return { mapping, rows: source.rows };
+  }
+  // The original column may also map to a business field. Only the temporary date
+  // column is used for validation and matching at the selected effective date.
+  let temporaryColumn = "__arrusted_effective_date";
+  while (
+    source.headers.includes(temporaryColumn) ||
+    Object.hasOwn(mapping.columns, temporaryColumn) ||
+    source.rows.some((row) => Object.hasOwn(row, temporaryColumn))
+  ) {
+    temporaryColumn += "_";
+  }
+  return {
+    mapping: { ...mapping, effectiveStartColumn: temporaryColumn },
+    rows: source.rows.map((row, index) => ({
+      ...row,
+      [temporaryColumn]:
+        dateOverrides.get(source.rowNumbers[index]!) ??
+        (dateColumn ? sourceValue(row, dateColumn) : asOf),
+    })),
+  };
+}
 
 function lookupPreviewLabels(
   previewState: PreviewState,
@@ -148,11 +224,15 @@ function lookupPreviewLabels(
   return fallback && Object.hasOwn(fallback, fieldId) ? fallback[fieldId] : undefined;
 }
 
-function formatPreviewCell(value: unknown, fieldLabels?: Record<string, string>): string {
+function formatPreviewCell(
+  value: unknown,
+  fieldLabels: Record<string, string> | undefined,
+): string {
   if (value === undefined) return "—";
   if (value === null) return "Clear";
   if (typeof value === "string" && fieldLabels && Object.hasOwn(fieldLabels, value)) {
-    return fieldLabels[value] ?? value;
+    const label = fieldLabels[value];
+    if (label) return label;
   }
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
@@ -222,6 +302,17 @@ function reconcileMappingForSource(
     model: model.id,
     columns: reconciledColumns,
     ...(validEffectiveStartColumn ? { effectiveStartColumn: validEffectiveStartColumn } : {}),
+    ...(validEffectiveStartColumn && mapping.useImportDateForBlanks === true
+      ? { useImportDateForBlanks: true }
+      : {}),
+    ...(mapping.changeLabelColumn && headers.includes(mapping.changeLabelColumn)
+      ? { changeLabelColumn: mapping.changeLabelColumn }
+      : {}),
+    ...(validEffectiveStartColumn &&
+    mapping.dateSourceColumn &&
+    headers.includes(mapping.dateSourceColumn)
+      ? { dateSourceColumn: mapping.dateSourceColumn }
+      : {}),
     ...(mapping.enumValues ? { enumValues: mapping.enumValues } : {}),
     ...(Object.keys(sanitizedLookup).length > 0 ? { relationLookup: sanitizedLookup } : {}),
     ...(validMatchBy ? { matchBy: validMatchBy } : {}),
@@ -322,6 +413,7 @@ export function DataImporter({
   onSave,
   onComplete,
   onLockChange,
+  onPreviewSummary,
   className,
 }: DataImporterProps) {
   const [loadedSource, setLoadedSource] = useState<LoadedCsvSource | null>(() =>
@@ -386,6 +478,9 @@ export function DataImporter({
   const [issues, setIssues] = useState<ImportMappingIssue[]>([]);
   const [check, setCheck] = useState<ImportCheck | null>(null);
   const [corrections, setCorrections] = useState<Record<string, string>>({});
+  const [dateOverrides, setDateOverrides] = useState<ReadonlyMap<number, string>>(() => new Map());
+  const [editedDate, setEditedDate] = useState<{ rowNumber: number; value: string } | null>(null);
+  const [changeFilter, setChangeFilter] = useState("all");
   const [statusMessage, setStatusMessage] = useState("");
 
   const loadGenRef = useRef(0);
@@ -393,6 +488,8 @@ export function DataImporter({
   const saveMappingGenRef = useRef(0);
   const onLockChangeRef = useRef(onLockChange);
   onLockChangeRef.current = onLockChange;
+  const onPreviewSummaryRef = useRef(onPreviewSummary);
+  onPreviewSummaryRef.current = onPreviewSummary;
 
   const prevModelIdRef = useRef(model.id);
   const prevContextRef = useRef({ asOf, mode });
@@ -428,6 +525,42 @@ export function DataImporter({
 
   const uncertainPreview = saveUncertain ? previewState : null;
   const locked = previewing || previewState !== null || saving || saveUncertain || savingMapping;
+  const hasSourceRowOrder =
+    previewState !== null && previewState.rows.length === previewState.rowNumbers.length;
+  const sourceRowsByNumber = useMemo(
+    () =>
+      new Map(loadedSource?.rowNumbers.map((number, index) => [number, loadedSource.rows[index]])),
+    [loadedSource],
+  );
+  const previewRows =
+    previewState?.rows.map((row, index) => {
+      const rowNumber = hasSourceRowOrder ? previewState.rowNumbers[index] : undefined;
+      const sourceRow = rowNumber === undefined ? undefined : sourceRowsByNumber.get(rowNumber);
+      return {
+        row,
+        rowNumber,
+        sourceRow,
+        change: rowChange(row),
+        changeLabel: sourceValue(sourceRow, mapping?.changeLabelColumn),
+      };
+    }) ?? [];
+  const changeCounts = { new: 0, update: 0, unchanged: 0 };
+  const descriptiveCounts = new Map<string, number>();
+  for (const { change, changeLabel } of previewRows) {
+    changeCounts[change] += 1;
+    if (changeLabel)
+      descriptiveCounts.set(changeLabel, (descriptiveCounts.get(changeLabel) ?? 0) + 1);
+  }
+  const writeCount =
+    previewState?.writeRowNumbers?.length ?? changeCounts.new + changeCounts.update;
+  const previewSummary =
+    previewState && !editedDate && !saveUncertain
+      ? `${changeCounts.new} new, ${changeCounts.update} updated, ${changeCounts.unchanged} unchanged, ${previewState.leftOutRows.length} left out`
+      : null;
+
+  useEffect(() => {
+    onPreviewSummaryRef.current?.(previewSummary);
+  }, [previewSummary]);
 
   useEffect(() => {
     onLockChangeRef.current?.(locked);
@@ -436,6 +569,7 @@ export function DataImporter({
   useEffect(() => {
     return () => {
       onLockChangeRef.current?.(false);
+      onPreviewSummaryRef.current?.(null);
     };
   }, []);
 
@@ -458,6 +592,8 @@ export function DataImporter({
     setIssues([]);
     setCheck(null);
     setCorrections({});
+    setDateOverrides(new Map());
+    setEditedDate(null);
     setStatusMessage("");
   }, [model.id, saving, saveUncertain]);
 
@@ -469,6 +605,7 @@ export function DataImporter({
     prevContextRef.current = { asOf, mode };
     previewGenRef.current += 1;
     setPreviewState(null);
+    setEditedDate(null);
     setPreviewing(false);
     // Which rows are ready can differ in the new context, so require a full recheck.
     setCheck((current) => current && { ...current, canLeaveOut: false });
@@ -477,6 +614,7 @@ export function DataImporter({
   function invalidatePreview() {
     previewGenRef.current += 1;
     setPreviewState(null);
+    setEditedDate(null);
     setPreviewing(false);
     setError("");
     setIssues([]);
@@ -492,6 +630,7 @@ export function DataImporter({
     }
     // Return to the issues and corrections this partial preview was chosen from.
     setPreviewState(null);
+    setEditedDate(null);
     setError("");
   }
 
@@ -501,6 +640,7 @@ export function DataImporter({
     saveMappingGenRef.current += 1;
     invalidatePreview();
     setLoadedSource(null);
+    setDateOverrides(new Map());
     setMapping(null);
     setSelectedSavedId("");
     setSaveMappingName("");
@@ -577,16 +717,12 @@ export function DataImporter({
       }
     }
 
-    setMapping({
-      model: model.id,
-      columns: nextColumns,
-      ...(mapping.effectiveStartColumn
-        ? { effectiveStartColumn: mapping.effectiveStartColumn }
-        : {}),
-      ...(mapping.enumValues ? { enumValues: mapping.enumValues } : {}),
-      ...(Object.keys(nextRelationLookup).length > 0 ? { relationLookup: nextRelationLookup } : {}),
-      ...(nextMatchBy ? { matchBy: nextMatchBy } : {}),
-    });
+    const next = { ...mapping, columns: nextColumns };
+    if (Object.keys(nextRelationLookup).length > 0) next.relationLookup = nextRelationLookup;
+    else delete next.relationLookup;
+    if (nextMatchBy) next.matchBy = nextMatchBy;
+    else delete next.matchBy;
+    setMapping(next);
   }
 
   function updateEnumOverride(fieldId: string, rawValue: string, optionId: string) {
@@ -627,10 +763,19 @@ export function DataImporter({
   function updateEffectiveStartColumn(nextColumn: string) {
     if (!mapping || locked) return;
     invalidatePreview();
-    setMapping({
-      ...mapping,
-      effectiveStartColumn: nextColumn || undefined,
-    });
+    const next = { ...mapping, effectiveStartColumn: nextColumn || undefined };
+    delete next.useImportDateForBlanks;
+    delete next.dateSourceColumn;
+    setMapping(next);
+  }
+
+  function updateDateFallback(checked: boolean) {
+    if (!mapping || locked) return;
+    invalidatePreview();
+    const next = { ...mapping };
+    if (checked) next.useImportDateForBlanks = true;
+    else delete next.useImportDateForBlanks;
+    setMapping(next);
   }
 
   function updateMatchBy(nextMatchBy: string) {
@@ -642,13 +787,32 @@ export function DataImporter({
     });
   }
 
-  async function handlePreview(source = loadedSource, leftOutRows: number[] = []) {
-    if (!source || !mapping || locked) return;
+  async function handlePreview(
+    source = loadedSource,
+    leftOutRows: number[] = [],
+    overrides = dateOverrides,
+  ) {
+    if (!source || !mapping || previewing || saving || saveUncertain || savingMapping) return;
     const gen = ++previewGenRef.current;
     const partial = leftOutRows.length > 0;
     const submitted = partial
       ? filterSourceRows(source, (rowNumber) => !leftOutRows.includes(rowNumber))
       : source;
+    const input = previewInput(submitted, mapping, overrides, asOf);
+    const temporaryColumn =
+      input.mapping.effectiveStartColumn !== mapping.effectiveStartColumn
+        ? input.mapping.effectiveStartColumn
+        : undefined;
+    const displayError = (message: string) =>
+      temporaryColumn
+        ? message.replaceAll(
+            `"${temporaryColumn}"`,
+            `"${mapping.effectiveStartColumn ?? "Effective date"}"`,
+          )
+        : message;
+    setPreviewState(null);
+    setEditedDate(null);
+    setChangeFilter("all");
     setPreviewing(true);
     setError("");
     setStatusMessage("");
@@ -659,19 +823,22 @@ export function DataImporter({
     }
 
     try {
-      const result = await onPreview({
-        mapping,
-        rows: submitted.rows,
-        asOf,
-        mode,
-      });
+      const result = await onPreview({ ...input, asOf, mode });
       if (previewGenRef.current !== gen) return;
       setPreviewing(false);
       if (!result.ok) {
-        const found = result.issues ?? [];
+        const found = (result.issues ?? []).map((issue) =>
+          temporaryColumn && issue.column === temporaryColumn && issue.fieldId === "$effectiveStart"
+            ? {
+                ...issue,
+                column: mapping.effectiveStartColumn,
+                message: displayError(issue.message),
+              }
+            : issue,
+        );
         const nextIssues = withOriginalRows(found, submitted.rowNumbers);
         const nextCheck = checkRowIssues(submitted, mapping, found);
-        setError(withOriginalRow(result.error, submitted.rowNumbers));
+        setError(withOriginalRow(displayError(result.error), submitted.rowNumbers));
         setIssues((current) => (partial ? [...nextIssues, ...current] : nextIssues));
         setCheck((current) =>
           partial && current
@@ -682,6 +849,7 @@ export function DataImporter({
       }
       setPreviewState({
         rowNumbers: submitted.rowNumbers,
+        writeRowNumbers: result.writeRowNumbers?.map((row) => submitted.rowNumbers[row - 1] ?? row),
         leftOutRows,
         schemaRevisionId: result.schemaRevisionId,
         asOf,
@@ -696,7 +864,7 @@ export function DataImporter({
       setPreviewing(false);
       setError(
         err instanceof Error
-          ? withOriginalRow(err.message, submitted.rowNumbers)
+          ? withOriginalRow(displayError(err.message), submitted.rowNumbers)
           : "Preview failed. Check your values.",
       );
     }
@@ -704,14 +872,32 @@ export function DataImporter({
 
   function handleApplyCorrections() {
     if (!loadedSource || locked) return;
-    const corrected = applyCorrections(loadedSource, correctionGroups, corrections);
-    setLoadedSource(corrected);
+    const corrected = applyCorrections(loadedSource, correctionGroups, corrections, dateOverrides);
+    setLoadedSource(corrected.source);
+    setDateOverrides(corrected.dateOverrides);
     setCorrections({});
-    void handlePreview(corrected);
+    void handlePreview(corrected.source, [], corrected.dateOverrides);
+  }
+
+  function recheckEditedDate() {
+    if (
+      !editedDate ||
+      !previewState ||
+      saving ||
+      saveUncertain ||
+      !isValidIsoDate(editedDate.value)
+    ) {
+      return;
+    }
+    const next = new Map(dateOverrides).set(editedDate.rowNumber, editedDate.value);
+    setDateOverrides(next);
+    // A new date can change a match. Include held rows in duplicate checks again.
+    void handlePreview(loadedSource, [], next);
   }
 
   async function handleSave() {
-    if (!previewState || saving) return;
+    if (!previewState || saving || editedDate || writeCount === 0) return;
+    const savedRowNumbers = previewState.writeRowNumbers ?? previewState.rowNumbers;
     setSaving(true);
     setError("");
     let completed: { count: number; changeSetId?: number | string } | null = null;
@@ -726,8 +912,12 @@ export function DataImporter({
       if (!result.ok) {
         // The kernel checks for an existing receipt before testing versions.
         // A stale replay settles a lost reply. A permissions failure cannot.
-        if (result.stale) setSaveUncertain(false);
-        setError(withOriginalRow(result.error, previewState.rowNumbers));
+        if (result.stale) {
+          setSaveUncertain(false);
+          setPreviewState(null);
+          setCheck((current) => current && { ...current, canLeaveOut: false });
+        }
+        setError(withOriginalRow(result.error, savedRowNumbers));
         return;
       }
       const { leftOutRows } = previewState;
@@ -742,6 +932,7 @@ export function DataImporter({
         }`,
       );
       setPreviewState(null);
+      setDateOverrides(new Map([...dateOverrides].filter(([row]) => leftOutRows.includes(row))));
       if (leftOutRows.length > 0) {
         // Keep the mapping, issues and original numbering for the rows that were not submitted.
         setLoadedSource(
@@ -758,7 +949,7 @@ export function DataImporter({
     } catch (err) {
       setSaving(false);
       setSaveUncertain(true);
-      setError(err instanceof Error ? withOriginalRow(err.message, previewState.rowNumbers) : "");
+      setError(err instanceof Error ? withOriginalRow(err.message, savedRowNumbers) : "");
     }
 
     if (completed) {
@@ -772,17 +963,9 @@ export function DataImporter({
   const visibleIssues = previewState || previewing ? [] : issues;
   // Show file row numbers once the preview no longer covers the whole file in order.
   const showRowNumbers =
-    previewState !== null &&
-    previewState.rows.length === previewState.rowNumbers.length &&
+    hasSourceRowOrder &&
     (previewState.leftOutRows.length > 0 ||
       previewState.rowNumbers.some((rowNumber, index) => rowNumber !== index + 1));
-  const showEffectiveDate =
-    mapping?.effectiveStartColumn ||
-    previewState?.rows.some((row) => row.effectiveStart !== undefined);
-  const createCount = previewState ? previewState.rows.filter((row) => !row.recordId).length : 0;
-  const updateCount = previewState
-    ? previewState.rows.filter((row) => Boolean(row.recordId)).length
-    : 0;
   const unresolvedEnumEntries = Object.entries(diagnostics.unresolvedEnums).filter(
     ([, values]) => values.length > 0,
   );
@@ -1131,8 +1314,7 @@ export function DataImporter({
 
           {mapping.effectiveStartColumn && (
             <p className="mt-3 text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
-              This column dates both new records and updates. Use YYYY-MM-DD. Blank dates use {asOf}
-              .
+              This column dates both new records and updates. Use YYYY-MM-DD.
             </p>
           )}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
@@ -1162,6 +1344,17 @@ export function DataImporter({
                   ))}
                 </select>
               </label>
+              {mapping.effectiveStartColumn && (
+                <label className="flex items-center gap-2 text-[length:var(--text-caption)]">
+                  <input
+                    checked={mapping.useImportDateForBlanks === true}
+                    disabled={locked}
+                    onChange={(event) => updateDateFallback(event.target.checked)}
+                    type="checkbox"
+                  />
+                  Use import date ({asOf}) for blank effective dates
+                </label>
+              )}
 
               {uniqueFields.length > 0 && (
                 <label className="flex items-center gap-2 text-[length:var(--text-caption)]">
@@ -1187,14 +1380,29 @@ export function DataImporter({
             </div>
 
             {!previewState && (
-              <Button
-                disabled={locked}
-                intent="primary"
-                size="sm"
-                onClick={() => void handlePreview()}
-              >
-                {previewing ? "Checking records..." : "Preview changes"}
-              </Button>
+              <div className="flex items-center gap-2">
+                {dateOverrides.size > 0 && (
+                  <Button
+                    disabled={locked}
+                    intent="secondary"
+                    size="sm"
+                    onClick={() => {
+                      invalidatePreview();
+                      setDateOverrides(new Map());
+                    }}
+                  >
+                    Reset date edits
+                  </Button>
+                )}
+                <Button
+                  disabled={locked}
+                  intent="primary"
+                  size="sm"
+                  onClick={() => void handlePreview()}
+                >
+                  {previewing ? "Checking records..." : "Preview changes"}
+                </Button>
+              </div>
             )}
           </div>
         </div>
@@ -1250,18 +1458,23 @@ export function DataImporter({
           data-testid="import-preview"
         >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-[length:var(--text-caption)] font-[var(--font-weight-semibold)] uppercase tracking-[var(--tracking-label)] text-[var(--color-text-muted)]">
                 3. Review {previewState.rows.length} row{previewState.rows.length === 1 ? "" : "s"}
               </span>
-              {createCount > 0 && (
+              {changeCounts.new > 0 && (
                 <Badge size="xs" tone="success">
-                  {createCount} new
+                  {changeCounts.new} new
                 </Badge>
               )}
-              {updateCount > 0 && (
+              {changeCounts.update > 0 && (
                 <Badge size="xs" tone="info">
-                  {updateCount} update{updateCount === 1 ? "" : "s"}
+                  {changeCounts.update} update{changeCounts.update === 1 ? "" : "s"}
+                </Badge>
+              )}
+              {changeCounts.unchanged > 0 && (
+                <Badge size="xs" tone="neutral">
+                  {changeCounts.unchanged} unchanged
                 </Badge>
               )}
             </div>
@@ -1275,7 +1488,7 @@ export function DataImporter({
                 {previewState.leftOutRows.length > 0 ? "Back to corrections" : "Edit mapping"}
               </Button>
               <Button
-                disabled={saving}
+                disabled={saving || editedDate !== null || writeCount === 0}
                 intent="primary"
                 size="sm"
                 onClick={() => void handleSave()}
@@ -1291,74 +1504,199 @@ export function DataImporter({
             </div>
           </div>
 
+          {writeCount === 0 && (
+            <p className="m-0 mb-3 text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
+              No changes to submit.
+            </p>
+          )}
           {previewState.leftOutRows.length > 0 && (
             <p className="m-0 mb-3 break-words text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
-              Only the {rowCount(previewState.rowNumbers.length)} below will be submitted.{" "}
+              {writeCount > 0 &&
+                `Only the ${rowCount(writeCount)} with changes will be submitted. `}
               {rowCount(previewState.leftOutRows.length)} left out. Data rows:{" "}
               {previewState.leftOutRows.join(", ")}
             </p>
           )}
 
+          <label className="mb-2 flex items-center gap-2 text-[length:var(--text-caption)]">
+            Filter by change
+            <select
+              className="rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1"
+              disabled={editedDate !== null}
+              onChange={(event) => setChangeFilter(event.target.value)}
+              value={changeFilter}
+            >
+              <option value="all">All ({previewState.rows.length})</option>
+              <option disabled={changeCounts.new === 0} value="new">
+                New records ({changeCounts.new})
+              </option>
+              <option disabled={changeCounts.update === 0} value="update">
+                Updates ({changeCounts.update})
+              </option>
+              <option disabled={changeCounts.unchanged === 0} value="unchanged">
+                Unchanged ({changeCounts.unchanged})
+              </option>
+              {descriptiveCounts.size > 0 && (
+                <optgroup label="Change labels">
+                  {[...descriptiveCounts].map(([label, count]) => (
+                    <option key={label} value={`label:${label}`}>
+                      {label} ({count})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </label>
           <div className="max-h-72 overflow-auto rounded-[var(--radius-control)] border border-[var(--color-border-subtle)]">
-            <table className="w-full border-collapse text-left text-[length:var(--text-caption)]">
-              <thead className="sticky top-0 bg-[var(--color-bg-subtle)] text-[var(--color-text-muted)]">
+            <table className="w-max min-w-full border-separate border-spacing-0 text-left text-[length:var(--text-caption)]">
+              <thead className="sticky top-0 z-20 text-[var(--color-text-muted)]">
                 <tr>
+                  <th className={cx(previewHeader, changeColumn, "z-10")} scope="col">
+                    Change
+                  </th>
+                  <th className={cx(previewHeader, dateColumn, "z-10")} scope="col">
+                    Effective date
+                  </th>
                   {showRowNumbers && (
-                    <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
+                    <th className={previewHeader} scope="col">
                       Data row
                     </th>
                   )}
-                  <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
-                    Action
-                  </th>
-                  {showEffectiveDate && (
-                    <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
-                      Effective date
-                    </th>
-                  )}
                   {previewFields.map((field) => (
-                    <th
-                      className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]"
-                      key={field.id}
-                    >
+                    <th className={previewHeader} key={field.id} scope="col">
                       {fieldDisplayLabel(field)}
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {previewState.rows.map((row, index) => (
-                  <tr
-                    className="border-b border-[var(--color-border-subtle)] last:border-b-0"
-                    key={index}
-                  >
-                    {showRowNumbers && (
-                      <td className="px-3 py-1.5 text-[var(--color-text-muted)]">
-                        {previewState.rowNumbers[index]}
-                      </td>
-                    )}
-                    <td className="px-3 py-1.5 font-[var(--font-weight-medium)]">
-                      {row.recordId ? (
-                        <span className="text-[var(--color-status-info-ink)]">Update</span>
-                      ) : (
-                        <span className="text-[var(--color-status-success-ink)]">New record</span>
-                      )}
-                    </td>
-                    {showEffectiveDate && (
-                      <td className="px-3 py-1.5 text-[var(--color-text-primary)]">
-                        {row.effectiveStart ?? previewState.asOf}
-                      </td>
-                    )}
-                    {previewFields.map((field) => (
-                      <td className="px-3 py-1.5 text-[var(--color-text-primary)]" key={field.id}>
-                        {formatPreviewCell(
-                          row.values[field.id],
-                          lookupPreviewLabels(previewState, row, field.id),
+                {previewRows.map(({ row, rowNumber, sourceRow, change, changeLabel }, index) => {
+                  if (
+                    changeFilter !== "all" &&
+                    changeFilter !== change &&
+                    changeFilter !== `label:${changeLabel}`
+                  )
+                    return null;
+                  const effectiveDate = row.effectiveStart ?? previewState.asOf;
+                  const fixedFirstDate = model.temporal === "timeless" && change === "new";
+                  const editingThisDate =
+                    rowNumber !== undefined && editedDate?.rowNumber === rowNumber;
+                  return (
+                    <tr key={rowNumber ?? index}>
+                      <td
+                        className={cx(
+                          previewCell,
+                          changeColumn,
+                          "z-10 bg-[var(--color-bg-surface)]",
+                        )}
+                      >
+                        <div
+                          className={cx(
+                            "font-[var(--font-weight-medium)]",
+                            change === "new" && "text-[var(--color-status-success-ink)]",
+                            change === "update" && "text-[var(--color-status-info-ink)]",
+                            change === "unchanged" && "text-[var(--color-text-muted)]",
+                          )}
+                        >
+                          {changeLabels[change]}
+                        </div>
+                        {changeLabel && (
+                          <div className="break-words text-[var(--color-text-muted)]">
+                            {changeLabel}
+                          </div>
                         )}
                       </td>
-                    ))}
-                  </tr>
-                ))}
+                      <td
+                        className={cx(previewCell, dateColumn, "z-10 bg-[var(--color-bg-surface)]")}
+                      >
+                        {editingThisDate ? (
+                          <>
+                            <input
+                              aria-label={`Effective date for data row ${rowNumber}`}
+                              className="max-w-full rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1"
+                              onChange={(event) =>
+                                setEditedDate({ rowNumber, value: event.target.value })
+                              }
+                              type="date"
+                              value={editedDate.value}
+                            />
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              <Button
+                                disabled={!isValidIsoDate(editedDate.value)}
+                                intent="secondary"
+                                onClick={recheckEditedDate}
+                                size="xs"
+                              >
+                                Recheck date
+                              </Button>
+                              <Button
+                                intent="secondary"
+                                onClick={() => setEditedDate(null)}
+                                size="xs"
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="flex items-center gap-1">
+                              <span>{fixedFirstDate ? "1900-01-01" : effectiveDate}</span>
+                              {!fixedFirstDate && rowNumber !== undefined && (
+                                <Button
+                                  aria-label={`Edit effective date for data row ${rowNumber}`}
+                                  disabled={saving || saveUncertain || editedDate !== null}
+                                  intent="secondary"
+                                  onClick={() => setEditedDate({ rowNumber, value: effectiveDate })}
+                                  size="xs"
+                                >
+                                  Edit
+                                </Button>
+                              )}
+                            </div>
+                            <div className="break-words text-[var(--color-text-muted)]">
+                              {fixedFirstDate
+                                ? "Fixed first date"
+                                : dateCaption(
+                                    mapping,
+                                    sourceRow,
+                                    rowNumber !== undefined && dateOverrides.has(rowNumber),
+                                  )}
+                            </div>
+                          </>
+                        )}
+                      </td>
+                      {showRowNumbers && <td className={previewCell}>{rowNumber}</td>}
+                      {previewFields.map((field) => {
+                        const labels = lookupPreviewLabels(previewState, row, field.id);
+                        const changed = row.changedFields?.includes(field.id);
+                        const hasPreviousValue =
+                          changed &&
+                          field.type !== "relation" &&
+                          field.type !== "relation_list" &&
+                          row.previousValues &&
+                          Object.hasOwn(row.previousValues, field.id);
+                        return (
+                          <td
+                            className={cx(
+                              previewCell,
+                              changed && "bg-[var(--color-status-info-bg)]",
+                            )}
+                            key={field.id}
+                          >
+                            {formatPreviewCell(row.values[field.id], labels)}
+                            {changed && <span className="sr-only"> (changed)</span>}
+                            {hasPreviousValue && (
+                              <div className="text-[var(--color-text-muted)]">
+                                Before: {formatPreviewCell(row.previousValues?.[field.id], labels)}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

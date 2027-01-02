@@ -2,6 +2,7 @@
 
 import { Button } from "@autograph/components";
 import {
+  isValidIsoDate,
   type ImportMapping,
   type ImportMappingIssue,
 } from "@autograph/work-session-tools/import/mapping";
@@ -14,9 +15,9 @@ export type LoadedCsvSource = {
   rowNumbers: number[];
 };
 
-/** A relation issue confirmed against the exact source cell that was checked. */
+/** An issue confirmed against the exact source cell that was checked. */
 type RowIssue = {
-  code: "unresolved_relation" | "ambiguous_relation";
+  code: "unresolved_relation" | "ambiguous_relation" | "invalid_effective_start";
   column: string;
   rawValue: string;
   effectiveDate?: string;
@@ -26,7 +27,7 @@ type RowIssue = {
 
 export type ImportCheck = {
   rowIssues: RowIssue[];
-  /** True only when row-local relation issues fully explain the failed check. */
+  /** True only when row-local issues fully explain the failed check. */
   canLeaveOut: boolean;
 };
 
@@ -63,11 +64,18 @@ export function checkRowIssues(
 ): ImportCheck {
   const rowIssues = issues.flatMap(
     ({ code, row, column, fieldId, rawValue, effectiveDate }): RowIssue[] => {
-      if (code !== "unresolved_relation" && code !== "ambiguous_relation") return [];
-      if (row === undefined || column === undefined || !fieldId || !rawValue?.trim()) return [];
+      if (row === undefined || column === undefined) return [];
       const sourceRow = source.rows[row - 1];
       const originalRow = source.rowNumbers[row - 1];
       if (!sourceRow || originalRow === undefined) return [];
+      if (code === "invalid_effective_start") {
+        if (fieldId !== "$effectiveStart" || mapping.effectiveStartColumn !== column) return [];
+        const value = Object.hasOwn(sourceRow, column) ? (sourceRow[column]?.trim() ?? "") : "";
+        if (isValidIsoDate(value)) return [];
+        return [{ code, column, rawValue: value, row: originalRow }];
+      }
+      if (code !== "unresolved_relation" && code !== "ambiguous_relation") return [];
+      if (!fieldId || !rawValue?.trim()) return [];
       if (!Object.hasOwn(mapping.columns, column) || mapping.columns[column] !== fieldId) return [];
       const value = rawValue.trim();
       if (!Object.hasOwn(sourceRow, column) || sourceRow[column]?.trim() !== value) return [];
@@ -84,18 +92,27 @@ export function checkRowIssues(
   );
   return {
     rowIssues,
-    // A missing relationship used as the match key leaves the row identity unknown.
+    // Date failures prevent validating the full set of matched identities.
     canLeaveOut:
       issues.length > 0 &&
       rowIssues.length === issues.length &&
-      !issues.some((issue) => issue.fieldId === mapping.matchBy),
+      !issues.some(
+        (issue) =>
+          issue.fieldId === mapping.matchBy ||
+          (mapping.matchBy && issue.code === "invalid_effective_start"),
+      ),
   };
 }
 
 export function groupRowIssues(rowIssues: readonly RowIssue[]): CorrectionGroup[] {
   const groups = new Map<string, CorrectionGroup>();
   for (const { row, ...issue } of rowIssues) {
-    const key = JSON.stringify([issue.column, issue.rawValue, issue.effectiveDate ?? null]);
+    const key = JSON.stringify([
+      issue.column,
+      issue.rawValue,
+      issue.effectiveDate ?? null,
+      issue.code === "invalid_effective_start" ? row : null,
+    ]);
     const group = groups.get(key);
     if (group) group.rows.add(row);
     else groups.set(key, { ...issue, key, rows: new Set([row]) });
@@ -107,17 +124,29 @@ export function applyCorrections(
   source: LoadedCsvSource,
   groups: readonly CorrectionGroup[],
   corrections: Readonly<Record<string, string>>,
-): LoadedCsvSource {
+  existingDateOverrides: ReadonlyMap<number, string>,
+): { source: LoadedCsvSource; dateOverrides: ReadonlyMap<number, string> } {
+  const dateOverrides = new Map(existingDateOverrides);
+  for (const { code, key, rows } of groups) {
+    const value = corrections[key]?.trim();
+    if (code === "invalid_effective_start" && isValidIsoDate(value)) {
+      for (const row of rows) dateOverrides.set(row, value);
+    }
+  }
+  const relationGroups = groups.filter(({ code }) => code !== "invalid_effective_start");
   return {
-    ...source,
-    rows: source.rows.map((row, index) => {
-      let next = row;
-      for (const { key, column, rows } of groups) {
-        const value = corrections[key]?.trim();
-        if (value && rows.has(source.rowNumbers[index]!)) next = { ...next, [column]: value };
-      }
-      return next;
-    }),
+    dateOverrides,
+    source: {
+      ...source,
+      rows: source.rows.map((row, index) => {
+        let next = row;
+        for (const { key, column, rows } of relationGroups) {
+          const value = corrections[key]?.trim();
+          if (value && rows.has(source.rowNumbers[index]!)) next = { ...next, [column]: value };
+        }
+        return next;
+      }),
+    },
   };
 }
 
@@ -154,40 +183,60 @@ export function ImportCorrections({
   onApply: () => void;
   onPreviewReady: () => void;
 }) {
-  const hasCorrection = groups.some(({ key, rawValue }) => {
+  const hasDates = groups.some(({ code }) => code === "invalid_effective_start");
+  const hasRelations = groups.some(({ code }) => code !== "invalid_effective_start");
+  const hasCorrection = groups.some(({ key, rawValue, code }) => {
     const value = corrections[key]?.trim();
-    return Boolean(value) && value !== rawValue;
+    return code === "invalid_effective_start"
+      ? isValidIsoDate(value)
+      : Boolean(value) && value !== rawValue;
   });
   return (
     <div
       className="mt-3 rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] p-3 text-[length:var(--text-caption)]"
       data-testid="import-corrections"
     >
-      <div className="font-[var(--font-weight-semibold)]">Correct linked records</div>
-      <p className="m-0 mt-1 text-[var(--color-text-muted)]">
-        Enter the exact value of an existing record, or its record ID. Each correction applies to
-        every row listed with it.
-      </p>
+      <div className="font-[var(--font-weight-semibold)]">
+        {hasDates
+          ? hasRelations
+            ? "Correct effective dates and linked records"
+            : "Correct effective dates"
+          : "Correct linked records"}
+      </div>
+      {hasRelations && (
+        <p className="m-0 mt-1 text-[var(--color-text-muted)]">
+          Enter the exact value of an existing record, or its record ID. Each correction applies to
+          every row listed with it.
+        </p>
+      )}
       <div className="mt-2 flex flex-col gap-2">
         {groups.map(({ key, code, column, rawValue, effectiveDate, rows }) => (
           <label className="flex flex-wrap items-center gap-2" key={key}>
-            <span className="min-w-0 break-words">
-              {column}: &ldquo;{rawValue}&rdquo;
-              {effectiveDate ? ` as of ${effectiveDate}` : ""} (
-              {code === "ambiguous_relation" ? "several matches" : "no match"},{" "}
-              {rowCount(rows.size)})
-            </span>
+            {code === "invalid_effective_start" ? (
+              <span className="min-w-0 break-words">
+                Effective date for data row {rows.values().next().value}
+              </span>
+            ) : (
+              <span className="min-w-0 break-words">
+                {column}: &ldquo;{rawValue}&rdquo;
+                {effectiveDate ? ` as of ${effectiveDate}` : ""} (
+                {code === "ambiguous_relation" ? "several matches" : "no match"},{" "}
+                {rowCount(rows.size)})
+              </span>
+            )}
             <input
               aria-label={
-                effectiveDate
-                  ? `Correct ${column} value ${rawValue} as of ${effectiveDate}`
-                  : `Correct ${column} value ${rawValue}`
+                code === "invalid_effective_start"
+                  ? `Effective date for data row ${rows.values().next().value}`
+                  : effectiveDate
+                    ? `Correct ${column} value ${rawValue} as of ${effectiveDate}`
+                    : `Correct ${column} value ${rawValue}`
               }
               className="w-56 rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1 text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
               disabled={disabled}
               onChange={(event) => onChange(key, event.target.value)}
               placeholder="Replace with..."
-              type="text"
+              type={code === "invalid_effective_start" ? "date" : "text"}
               value={corrections[key] ?? ""}
             />
           </label>

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DataContext, DataDefinition, DataModel } from "@autograph/generated-app-runtime/data";
 import {
+  previewComparedImport,
   applyRecordImport,
   prepareRecordImport,
   type RecordImport,
@@ -15,6 +16,7 @@ import {
   missingEffectiveStartColumnIssue,
   readRowEffectiveStart,
   uuidPattern,
+  validateImportMappingDateOptions,
   validateMappingStructure,
   type ImportMapping,
   type ImportTransformResult,
@@ -49,9 +51,7 @@ async function resolveRelationValues(
   const queriesByDate = new Map<string, Map<string, Map<string, Set<string>>>>();
   const targetModelIds = new Set<string>();
 
-  const dates = input.rows.map((row) =>
-    readRowEffectiveStart(row, input.mapping.effectiveStartColumn),
-  );
+  const dates = input.rows.map((row) => readRowEffectiveStart(row, input.mapping));
   for (const [column, fieldId] of Object.entries(input.mapping.columns ?? {})) {
     if (typeof fieldId !== "string" || !fieldId) continue;
     const field = fieldsById.get(fieldId);
@@ -168,7 +168,7 @@ export async function previewMappedImport(
   | {
       ok: true;
       transform: ImportTransformResult;
-      preview: Awaited<ReturnType<typeof applyRecordImport>>;
+      preview: Awaited<ReturnType<typeof previewComparedImport>>;
       /** Display labels for resolved relation record IDs, keyed by `fieldId -> { recordId -> label }`. */
       resolvedLabels?: Record<string, Record<string, string>>;
       /** Date-scoped display labels for historical imports, keyed by `effectiveDate -> fieldId -> { recordId -> label }`. */
@@ -195,12 +195,7 @@ export async function previewMappedImport(
   if (input.mapping.matchBy !== undefined && typeof input.mapping.matchBy !== "string") {
     throw new WorkSessionToolInputError("Invalid matchBy field.");
   }
-  if (
-    input.mapping.effectiveStartColumn !== undefined &&
-    typeof input.mapping.effectiveStartColumn !== "string"
-  ) {
-    throw new WorkSessionToolInputError("Invalid effectiveStartColumn.");
-  }
+  validateImportMappingDateOptions(input.mapping);
   if (!isValidIsoDate(input.asOf)) {
     throw new WorkSessionToolInputError("Choose a valid effective date (YYYY-MM-DD).");
   }
@@ -289,8 +284,7 @@ export async function previewMappedImport(
     }
     return { ok: false, transform };
   }
-  const preview = await applyRecordImport(definition, context, recordImport, {
-    preview: true,
+  const preview = await previewComparedImport(definition, context, recordImport, {
     mode: input.mode ?? "mainline",
     ...(input.changeTypeId === undefined ? {} : { changeTypeId: input.changeTypeId }),
   });

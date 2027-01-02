@@ -9,10 +9,16 @@ export type ImportMapping = {
   columns: Record<string, string>;
   /**
    * Optional source CSV header supplying per-row `$effectiveStart` (`YYYY-MM-DD`);
-   * blank cells fall back to batch `asOf`. Can reference a column also mapped in
+   * blank cells require an explicit fallback. Can reference a column also mapped in
    * `columns` (e.g. `hire_date`) or an unmapped date column.
    */
   effectiveStartColumn?: string;
+  /** Use the batch `asOf` for blank cells in `effectiveStartColumn`. */
+  useImportDateForBlanks?: boolean;
+  /** Optional source CSV header supplying descriptive change labels for preview. */
+  changeLabelColumn?: string;
+  /** Optional source CSV header supplying descriptions of the effective date's origin. */
+  dateSourceColumn?: string;
   /** User-chosen enum overrides only: fieldId -> { rawSourceValue -> optionId }. */
   enumValues?: Record<string, Record<string, string>>;
   /** Per-relation lookup field: scalar relation fieldId -> target model `text` field id. */
@@ -54,15 +60,32 @@ export function missingEffectiveStartColumnIssue(
 
 export function readRowEffectiveStart(
   sourceRow: Record<string, unknown>,
-  effectiveStartColumn: string | undefined,
-): { effectiveStart?: string; invalid?: boolean } {
-  if (!effectiveStartColumn || !Object.hasOwn(sourceRow, effectiveStartColumn)) return {};
-  const value = sourceRow[effectiveStartColumn];
-  if (value === undefined || value === null) return {};
-  if (typeof value !== "string") return { invalid: true };
-  const date = value.trim();
-  if (!date) return {};
-  return isValidIsoDate(date) ? { effectiveStart: date } : { invalid: true };
+  mapping: Pick<ImportMapping, "effectiveStartColumn" | "useImportDateForBlanks">,
+): { effectiveStart?: string; invalid?: "blank" | "malformed" } {
+  const { effectiveStartColumn, useImportDateForBlanks } = mapping;
+  if (!effectiveStartColumn) return {};
+  const value = Object.hasOwn(sourceRow, effectiveStartColumn)
+    ? sourceRow[effectiveStartColumn]
+    : undefined;
+  const date = typeof value === "string" ? value.trim() : value;
+  if (date === undefined || date === null || date === "") {
+    return useImportDateForBlanks === true ? {} : { invalid: "blank" };
+  }
+  return isValidIsoDate(date) ? { effectiveStart: date } : { invalid: "malformed" };
+}
+
+export function validateImportMappingDateOptions(mapping: ImportMapping): void {
+  for (const header of ["effectiveStartColumn", "changeLabelColumn", "dateSourceColumn"] as const) {
+    if (mapping[header] !== undefined && typeof mapping[header] !== "string") {
+      throw new WorkSessionToolInputError(`Invalid ${header}.`);
+    }
+  }
+  if (
+    mapping.useImportDateForBlanks !== undefined &&
+    typeof mapping.useImportDateForBlanks !== "boolean"
+  ) {
+    throw new WorkSessionToolInputError("Invalid useImportDateForBlanks.");
+  }
 }
 
 /** Connector-safe validation. Use field names and rules here, never cell values. */
@@ -499,18 +522,22 @@ export function applyImportMapping(input: {
     const values: Record<string, unknown> = {};
     const { effectiveStart: rowEffectiveStart, invalid } = readRowEffectiveStart(
       sourceRow,
-      input.mapping.effectiveStartColumn,
+      input.mapping,
     );
     if (invalid) {
+      const column = input.mapping.effectiveStartColumn!;
       issues.push({
         code: "invalid_effective_start",
         row: rowNumber,
-        column: input.mapping.effectiveStartColumn!,
+        column,
         fieldId: "$effectiveStart",
-        message: `Row ${rowNumber}: use YYYY-MM-DD for the effective date in "${input.mapping.effectiveStartColumn!}".`,
+        message:
+          invalid === "blank"
+            ? `Row ${rowNumber}: fill in the effective date in "${column}" or choose to use the import date for blanks.`
+            : `Row ${rowNumber}: use YYYY-MM-DD for the effective date in "${column}".`,
       });
     }
-    const rowDate = rowEffectiveStart ?? input.asOf;
+    const rowDate = invalid ? undefined : (rowEffectiveStart ?? input.asOf);
     const relationMapForRow = input.resolvedRelationsByDate
       ? rowDate !== undefined
         ? input.resolvedRelationsByDate.get(rowDate)

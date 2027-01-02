@@ -7,6 +7,7 @@ import {
   ImportRowError,
   isValidIsoDate,
   uuidPattern,
+  validateImportMappingDateOptions,
   type ImportMapping,
   type ImportMappingIssue,
 } from "./mapping";
@@ -30,8 +31,8 @@ export type ImportRecordsInput = {
   /** Optional delivery UUID. Retrying this helper repeats preview and can change the request. */
   requestId?: string;
   /**
-   * When `true` (default), incoming non-empty keys absent from `mapping.columns`
-   * trigger `status: "needs_mapping"` drift instead of being silently ignored.
+   * When `true` (default), incoming non-empty keys must be listed in `mapping.columns`
+   * or configured as date or description headers. New keys trigger `status: "needs_mapping"`.
    * Explicitly ignored columns should be listed with `""` in `mapping.columns`.
    */
   strictHeaders?: boolean;
@@ -62,7 +63,10 @@ export type ImportRecordsImported = {
   schemaRevisionId: string;
 };
 
-export type ImportRecordsResult = ImportRecordsImported | ImportRecordsNeedsMapping;
+export type ImportRecordsResult =
+  | ImportRecordsImported
+  | ImportRecordsNeedsMapping
+  | { status: "unchanged"; table: string; source: string; count: 0 };
 
 const maxImportPayloadBytes = 768 * 1024;
 
@@ -86,14 +90,15 @@ function findUnmappedColumns(
   const unmapped = new Set<string>();
   const rowNumbers = new Set<number>();
   const knownColumns = mapping.columns ?? {};
+  const additionalHeaders = new Set(
+    [mapping.effectiveStartColumn, mapping.changeLabelColumn, mapping.dateSourceColumn].filter(
+      Boolean,
+    ),
+  );
   for (let idx = 0; idx < records.length; idx++) {
     const record = records[idx]!;
     for (const key of Object.keys(record)) {
-      if (
-        Object.hasOwn(knownColumns, key) ||
-        (Boolean(mapping.effectiveStartColumn) && key === mapping.effectiveStartColumn)
-      )
-        continue;
+      if (Object.hasOwn(knownColumns, key) || additionalHeaders.has(key)) continue;
       if (cellToTrimmedString(record[key]) !== "") {
         unmapped.add(key);
         rowNumbers.add(idx + 1);
@@ -221,12 +226,7 @@ export async function importRecords(
   if (input.mapping.matchBy !== undefined && typeof input.mapping.matchBy !== "string") {
     throw new WorkSessionToolInputError("Invalid matchBy field.");
   }
-  if (
-    input.mapping.effectiveStartColumn !== undefined &&
-    typeof input.mapping.effectiveStartColumn !== "string"
-  ) {
-    throw new WorkSessionToolInputError("Invalid effectiveStartColumn.");
-  }
+  validateImportMappingDateOptions(input.mapping);
   const model = definition.models.find((candidate) => candidate.id === input.table);
   if (!model) {
     throw new WorkSessionToolInputError(`Unknown model "${input.table}".`);
@@ -345,6 +345,8 @@ export async function importRecords(
     };
   }
 
+  if (!previewResult.preview.count)
+    return { status: "unchanged", table: input.table, source: input.source, count: 0 };
   const receipt = await applyRecordImport(definition, context, previewResult.preview.input, {
     mode,
     schemaRevisionId: previewResult.preview.schemaRevisionId,
