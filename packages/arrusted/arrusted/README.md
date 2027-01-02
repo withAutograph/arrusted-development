@@ -1119,17 +1119,41 @@ A match key that only exists later does not identify a record on an earlier
 date. A conflicting new record can pass draft preview and still fail
 uniqueness checks at approval.
 
-Imports can update only a record with a version on the row's date. To add
-an earlier version before the first one, use the generated data client
-outside the importer. Submit a draft with `operations.apply`, the earlier
-`effectiveStart` and a `writes.update` for the known record ID. Supply all
-required opening values. There is no earlier version to use as `ifVersion`.
-Review that draft before importing the rows that depend on it.
+To backfill before a record's first version, choose its **Arrusted record
+ID** column under **Match existing by**. Use `recordIdColumn` in a mapping
+or `recordId` on a typed row. Supply all required fields on the opening
+row. Preview needs history access and a readable first published version.
+If it cannot verify that version within the latest 100 snapshots, the
+import stops. A later name or unique value alone cannot prove identity.
 
-Use separate imports for
-multiple changes to the same record. Loading older versions first can make
-matching easier. Each submission is atomic and never moves another record's
-start date. Lookups run by date, so many distinct dates can slow preview.
+For a changelog, choose an effective date column and enable **Import as a
+changelog**. For example, an application can pass this mapping.
+
+```ts
+const mapping = {
+  model: "item", recordIdColumn: "Arrusted ID", effectiveStartColumn: "Changed on",
+  history: true, columns: { Name: "name", Price: "price" },
+};
+```
+
+For new records, use a stable, unique text field in `matchBy` instead of
+`recordIdColumn`. Each key must either be new on every supplied date or
+match the same record on every date. Never use a reused key. Use record IDs
+if a record predates its first known key. Ordinary imports still reject
+duplicates. Changelogs require distinct dates on a dated model. To leave
+out unresolved rows, match by record ID. The importer holds all dates for
+each affected ID together. With text keys, correct the file first. The preview
+keeps file order and compares successive values. Save applies the reviewed
+writes oldest first, together. Rows marked **Unchanged** make no write
+and reserve no date. If another change lands before Save, its value can
+carry through a skipped date. No related record is automatically backdated.
+
+**Through** shows the last day affected as of preview, where available.
+A later version published before Save can shorten that period without
+changing the starting version. A conflicting change to the starting version
+requires a new preview. Keep the entire frozen request for retries. Run
+`arrusted migrate` after upgrading before using the new backfill guard.
+Many distinct dates or record histories can slow preview.
 
 Connected agents can use `open_importer` with `effectiveStartColumn`.
 The older `propose_records` and `import_csv` proposal tools use the session

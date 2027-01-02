@@ -2092,6 +2092,19 @@ as $kernel$
 declare
   baseline jsonb;
 begin
+  -- A NULL date requests the first published image as a backfill guard.
+  -- Resolve same-day revisions with exactly the ordinary visibility ordering.
+  if as_of is null then
+    if is_lookup then
+      select min(v.effective_start) into as_of from lookup_version v
+      where v.record_id=subject_record_id and v.app_id=scoped_app_id
+        and v.customer_id=scoped_customer_id and v.model_id=subject_model_id and v.stage='mainline';
+    else
+      execute format('select min(effective_start) from %I where record_id=$1 and app_id=$2 and customer_id=$3 and stage=''mainline''',
+        kernel_apply_identifier(kernel_apply_identifier(subject_model_id) || '_version'))
+        into as_of using subject_record_id, scoped_app_id, scoped_customer_id;
+    end if;
+  end if;
   if is_lookup then
     select to_jsonb(v) || jsonb_build_object('__applied_order', cs.applied_order) into baseline
     from lookup_version v join change_set cs
@@ -3016,6 +3029,10 @@ begin
     if record_key is not null and write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb then
       perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].new_record_id', 'conflicting_write_subject', 'writes must identify either an existing subject or a new record, not both');
     end if;
+    if write ? 'before_first' and (jsonb_typeof(write->'before_first') <> 'boolean'
+      or (write->'before_first' = 'true'::jsonb and (write->>'expected_version_id' is null or tombstone))) then
+      perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].before_first', 'invalid_backfill_guard');
+    end if;
     if write ? 'expected_version_id' and write->'expected_version_id' <> 'null'::jsonb then
       if jsonb_typeof(write->'expected_version_id') <> 'string' then
         perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].expected_version_id', 'invalid_expected_version_id', 'expected_version_id must be a UUID');
@@ -3286,7 +3303,8 @@ begin
 
     -- Capture the predecessor before locking; it is re-read after the canonical lock set.
     row_json := kernel_apply_read_baseline(
-      app_id, customer_id, model_id, record_id, effective_start, is_lookup
+      app_id, customer_id, model_id, record_id,
+      case when write->'before_first' = 'true'::jsonb then null else effective_start end, is_lookup
     );
     baseline_map := baseline_map || jsonb_build_object(write_index::text, coalesce(row_json, 'null'::jsonb));
 
@@ -3306,6 +3324,8 @@ begin
       end if;
     end if;
 
+    -- Never inherit values or relations from the future guard image.
+    if write->'before_first' = 'true'::jsonb then row_json := null; end if;
     -- Incoming and inherited relation targets join the canonical lock set.
     for relation_field in select value from jsonb_array_elements(coalesce(model->'fields', '[]'::jsonb)) item(value) where value->>'type' = 'relation' loop
       field_id := relation_field->>'id';
@@ -3526,11 +3546,13 @@ begin
     record_id := (subject_map->>write_index::text)::uuid;
     effective_start := (write->>'effective_start')::date;
     rechecked_json := kernel_apply_read_baseline(
-      app_id, customer_id, model_id, record_id, effective_start, is_lookup
+      app_id, customer_id, model_id, record_id,
+      case when write->'before_first' = 'true'::jsonb then null else effective_start end, is_lookup
     );
     if (not policy_declared or installer_seed) and write->>'expected_version_id' is not null then
       expected_version_id := (write->>'expected_version_id')::uuid;
       if (rechecked_json->>'id')::uuid is distinct from expected_version_id
+        or (write->'before_first' = 'true'::jsonb and (rechecked_json->>'effective_start')::date <= effective_start)
         or (rechecked_json->>'tombstones_record')::boolean
       then
         perform kernel_apply_fail('version_conflict', 'This record has changed. Reload and try again.');
@@ -4004,8 +4026,10 @@ begin
 
     if policy_declared and not installer_seed then
       policy_fields := kernel_apply_policy_write_fields(write);
-      policy_old_values := case when predecessor_json is null then null else
-        kernel_policy_row_values(predecessor_json, model) end;
+      policy_old_values := case
+        when predecessor_json is not null then kernel_policy_row_values(predecessor_json, model)
+        when write->'before_first' = 'true'::jsonb then kernel_policy_row_values(rechecked_map->write_index::text, model)
+        else null end;
       policy_new_values := kernel_apply_policy_record_values(
         snapshot, custom_output, metadata_json, many_relations_snapshot
       ) || jsonb_build_object('$id', record_id);
@@ -4037,6 +4061,7 @@ begin
         -- A preceding write can supply the predecessor for authorization; the
         -- guard still compares against the locked, pre-apply mainline baseline.
         if (rechecked_json->>'id')::uuid is distinct from expected_version_id
+          or (write->'before_first' = 'true'::jsonb and (rechecked_json->>'effective_start')::date <= effective_start)
           or (rechecked_json->>'tombstones_record')::boolean
         then
           perform kernel_apply_fail('version_conflict', 'This record has changed. Reload and try again.');

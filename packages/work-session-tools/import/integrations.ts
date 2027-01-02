@@ -91,9 +91,12 @@ function findUnmappedColumns(
   const rowNumbers = new Set<number>();
   const knownColumns = mapping.columns ?? {};
   const additionalHeaders = new Set(
-    [mapping.effectiveStartColumn, mapping.changeLabelColumn, mapping.dateSourceColumn].filter(
-      Boolean,
-    ),
+    [
+      mapping.recordIdColumn,
+      mapping.effectiveStartColumn,
+      mapping.changeLabelColumn,
+      mapping.dateSourceColumn,
+    ].filter(Boolean),
   );
   for (let idx = 0; idx < records.length; idx++) {
     const record = records[idx]!;
@@ -169,7 +172,7 @@ function findMissingColumnAndMatchDrift(
     }
   }
 
-  if (!mapping.matchBy) {
+  if (!mapping.matchBy && !mapping.recordIdColumn) {
     for (const [col, fieldId] of Object.entries(mapping.columns ?? {})) {
       if (typeof fieldId !== "string" || !fieldId) continue;
       const field = fieldsById.get(fieldId);

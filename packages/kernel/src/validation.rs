@@ -1305,6 +1305,13 @@ fn validate_write(
             "writes must identify either an existing subject or a new record, not both",
         );
     }
+    if write.before_first && (write.expected_version_id.is_none() || write.tombstones_record) {
+        validator.issue(
+            format!("{write_path}.before_first"),
+            "invalid_backfill_guard",
+            "backfills require a first version and cannot delete",
+        );
+    }
     if write.expected_version_id.is_some()
         && (write.new_record_id.is_some() || write.record_key.is_none())
     {

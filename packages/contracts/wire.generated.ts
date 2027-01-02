@@ -527,6 +527,7 @@ export type RowVersionWrite = {
   record_key?: RecordKey;
   new_record_id?: RecordId;
   expected_version_id?: RecordId;
+  before_first?: boolean;
   effective_start: string;
   values?: Record<FieldId, FieldValue> | null;
   custom_fields?: CustomFieldEntry[] | null;

@@ -42,6 +42,9 @@ export type DataImporterSource = {
 };
 
 export type DataImporterPreviewRow = {
+  effectiveEnd?: string;
+  beforeFirst?: boolean;
+  continuation?: boolean;
   recordId?: string;
   effectiveStart?: string;
   values: Record<string, unknown>;
@@ -145,7 +148,7 @@ const changeLabels = { new: "New record", update: "Update", unchanged: "Unchange
 type RowChange = keyof typeof changeLabels;
 
 function rowChange(row: DataImporterPreviewRow): RowChange {
-  if (!row.recordId) return "new";
+  if (!row.recordId && !row.continuation) return "new";
   return row.changedFields?.length === 0 ? "unchanged" : "update";
 }
 
@@ -301,6 +304,8 @@ function reconcileMappingForSource(
   const baseMapping: ImportMapping = {
     model: model.id,
     columns: reconciledColumns,
+    ...(mapping.recordIdColumn ? { recordIdColumn: mapping.recordIdColumn } : {}),
+    ...(mapping.history ? { history: true } : {}),
     ...(validEffectiveStartColumn ? { effectiveStartColumn: validEffectiveStartColumn } : {}),
     ...(validEffectiveStartColumn && mapping.useImportDateForBlanks === true
       ? { useImportDateForBlanks: true }
@@ -766,6 +771,7 @@ export function DataImporter({
     const next = { ...mapping, effectiveStartColumn: nextColumn || undefined };
     delete next.useImportDateForBlanks;
     delete next.dateSourceColumn;
+    if (!nextColumn) delete next.history;
     setMapping(next);
   }
 
@@ -781,10 +787,17 @@ export function DataImporter({
   function updateMatchBy(nextMatchBy: string) {
     if (!mapping || locked) return;
     invalidatePreview();
-    setMapping({
-      ...mapping,
-      matchBy: nextMatchBy || undefined,
-    });
+    const next = { ...mapping };
+    delete next.matchBy;
+    delete next.recordIdColumn;
+    if (nextMatchBy.startsWith("id:")) next.recordIdColumn = nextMatchBy.slice(3);
+    else if (nextMatchBy) next.matchBy = nextMatchBy;
+    if (
+      !next.recordIdColumn &&
+      !uniqueFields.some((f) => f.id === next.matchBy && f.type === "text")
+    )
+      delete next.history;
+    setMapping(next);
   }
 
   async function handlePreview(
@@ -959,12 +972,20 @@ export function DataImporter({
 
   const correctionGroups = useMemo(() => groupRowIssues(check?.rowIssues ?? []), [check]);
   const issueRows = new Set(check?.rowIssues.map(({ row }) => row));
+  // A partial submission must leave out the complete history of each held record.
+  const idColumn = mapping?.recordIdColumn;
+  if (mapping?.history && idColumn && loadedSource && issueRows.size) {
+    const group = (n: number) => sourceRowsByNumber.get(n)?.[idColumn]?.trim().toLowerCase();
+    const held = new Set([...issueRows].map(group));
+    for (const n of loadedSource.rowNumbers) if (held.has(group(n))) issueRows.add(n);
+  }
   const rowsNeedingAttention = (loadedSource?.rowNumbers ?? []).filter((row) => issueRows.has(row));
   const visibleIssues = previewState || previewing ? [] : issues;
   // Show file row numbers once the preview no longer covers the whole file in order.
   const showRowNumbers =
     hasSourceRowOrder &&
-    (previewState.leftOutRows.length > 0 ||
+    (mapping?.history ||
+      previewState.leftOutRows.length > 0 ||
       previewState.rowNumbers.some((rowNumber, index) => rowNumber !== index + 1));
   const unresolvedEnumEntries = Object.entries(diagnostics.unresolvedEnums).filter(
     ([, values]) => values.length > 0,
@@ -1356,27 +1377,59 @@ export function DataImporter({
                 </label>
               )}
 
-              {uniqueFields.length > 0 && (
-                <label className="flex items-center gap-2 text-[length:var(--text-caption)]">
-                  <span className="font-[var(--font-weight-medium)] text-[var(--color-text-muted)]">
-                    Match existing by (optional)
-                  </span>
-                  <select
-                    aria-label="Match existing by"
-                    className="rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1 text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
-                    disabled={locked}
-                    onChange={(event) => updateMatchBy(event.target.value)}
-                    value={mapping.matchBy ?? ""}
-                  >
-                    <option value="">Always create new records</option>
-                    {uniqueFields.map((field) => (
-                      <option key={field.id} value={field.id}>
-                        {fieldDisplayLabel(field)} (upsert)
+              <label className="flex items-center gap-2 text-[length:var(--text-caption)]">
+                <span className="font-[var(--font-weight-medium)] text-[var(--color-text-muted)]">
+                  Match existing by (optional)
+                </span>
+                <select
+                  aria-label="Match existing by"
+                  className="rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1 text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
+                  disabled={locked}
+                  onChange={(event) => updateMatchBy(event.target.value)}
+                  value={
+                    mapping.recordIdColumn
+                      ? "id:" + mapping.recordIdColumn
+                      : (mapping.matchBy ?? "")
+                  }
+                >
+                  <option value="">Always create new records</option>
+                  {mapping.recordIdColumn &&
+                    !loadedSource.headers.includes(mapping.recordIdColumn) && (
+                      <option value={"id:" + mapping.recordIdColumn}>
+                        {mapping.recordIdColumn} (missing ID column)
+                      </option>
+                    )}
+                  {uniqueFields.map((field) => (
+                    <option key={field.id} value={field.id}>
+                      {fieldDisplayLabel(field)} (upsert)
+                    </option>
+                  ))}
+                  <optgroup label="Arrusted record ID">
+                    {loadedSource.headers.map((header) => (
+                      <option key={header} value={"id:" + header}>
+                        {header} (record ID)
                       </option>
                     ))}
-                  </select>
-                </label>
-              )}
+                  </optgroup>
+                </select>
+              </label>
+              {model.temporal !== "timeless" &&
+                mapping.effectiveStartColumn &&
+                (mapping.recordIdColumn ||
+                  uniqueFields.some((f) => f.id === mapping.matchBy && f.type === "text")) && (
+                  <label className="flex items-center gap-2 text-[length:var(--text-caption)]">
+                    <input
+                      type="checkbox"
+                      disabled={locked}
+                      checked={!!mapping.history}
+                      onChange={(event) => {
+                        invalidatePreview();
+                        setMapping({ ...mapping, history: event.target.checked });
+                      }}
+                    />
+                    Import as a changelog (multiple dates per record)
+                  </label>
+                )}
             </div>
 
             {!previewState && (
@@ -1598,7 +1651,9 @@ export function DataImporter({
                             change === "unchanged" && "text-[var(--color-text-muted)]",
                           )}
                         >
-                          {changeLabels[change]}
+                          {row.beforeFirst && change === "update"
+                            ? "Backfill"
+                            : changeLabels[change]}
                         </div>
                         {changeLabel && (
                           <div className="break-words text-[var(--color-text-muted)]">
@@ -1662,6 +1717,7 @@ export function DataImporter({
                                     sourceRow,
                                     rowNumber !== undefined && dateOverrides.has(rowNumber),
                                   )}
+                              {row.effectiveEnd && <div>Through {row.effectiveEnd}</div>}
                             </div>
                           </>
                         )}

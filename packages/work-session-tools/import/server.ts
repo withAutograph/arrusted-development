@@ -268,6 +268,7 @@ export async function previewMappedImport(
     requestId: input.requestId ?? randomUUID(),
     ...(input.mapping.matchBy ? { matchBy: input.mapping.matchBy } : {}),
     rows: transform.rows,
+    ...(input.mapping.history ? { history: true } : {}),
   };
   if (transform.issues.length > 0) {
     // A ready subset could hide a duplicate split across it and the held rows.

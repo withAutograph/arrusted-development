@@ -2023,7 +2023,12 @@ import ID. Hosts that need to resume after a restart must retain this request.
 
 Both direct and draft import updates carry the subject's reviewed version as
 `ifVersion`. Preview resolves it at the effective date for matched and explicit
-IDs. A programmatic caller can supply the version directly. Creates have no
+IDs. For an explicit ID before its first version, preview instead sets
+`beforeFirst` and pins the first published version. The kernel checks
+`before_first` with `expected_version_id` under lock. That future image
+guards identity and access and supplies no values to the opening row.
+An ordinary update pins its starting version, not the end of the period.
+A programmatic caller can supply the version directly. Creates have no
 version guard. If any subject version differs at Save, the whole change set
 is refused. Preview again after a confirmed conflict. If the reply was lost,
 retry the exact prepared request without matching or refreshing versions.

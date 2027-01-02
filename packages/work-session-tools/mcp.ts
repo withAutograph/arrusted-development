@@ -88,7 +88,7 @@ export const WORK_SESSION_MCP_INSTRUCTIONS =
   "When the person asks to continue a canvas or work session (by title, recency, or session_id), call list_sessions to find it. When the person asks for a new canvas, you may start one for them with create_session. When the person has no canvas yet, offer them two or three starting canvases (for example a chart of a model by an option column, totals of a money column, a graph following a link) and create the one they pick: create_session, then describe_workspace and add_unit for its units. Work in a canvas session: read records and aggregates through the session, stage values, propose changes in threads, manage your own rules and arrange the canvas's grids, charts and graphs. For one new record in the session, use stage_create, then use its record ID to stage further edits. When asked to submit your own staged work for Review, use submit_draft if available. Choose a unique request_key before submitting and retain it. If the reply is lost, check submission_outcome or retry with the same key and original revision. Never use a fresh key to retry. For mixed work, leave Save to the person unless they explicitly ask you to submit the entire working set and submit_draft offers whole_session. Never broaden a failed request automatically. If submission is unavailable, ask the person to Save from Unsaved changes. Use approve_draft only when available and explicitly instructed to approve the exact proposal. A submission request alone never means approval. For field edits alone you may also use request_save. propose_records and import_csv only prepare JSON proposals for the web Canvas. They do not save or stage records. Name models and columns as describe_workspace does. Field edits, unstaging fields, discarding edits, the as-of date and the canvas layout are last-write-wins and take no revision. For whole-record creations, deletions, Undo and other guarded changes, pass the latest observed session revision. On revision_conflict, re-read the affected changes and retry with the new revision only if the intended action still applies.";
 /** The instructions' sentence when the server shows the canvas in the chat. */
 export const OPEN_CANVAS_INSTRUCTION =
-  "Call open_canvas when the person wants to see or continue working in a session. For batch or CSV imports, prefer open_importer. Follow app conventions or propose one date per row for confirmation. For mixed changes preload effectiveStartColumn, changeLabelColumn and dateSourceColumn. Flag ambiguous identities, repeated keys or moved event dates. Report counts only from the current preview. The person previews and saves. If the chat cannot display the importer, offer a web Canvas proposal instead.";
+  "Call open_canvas when the person wants to see or continue working in a session. For batch or CSV imports, prefer open_importer. Follow app conventions or propose one date per row for confirmation. For mixed changes preload effectiveStartColumn, changeLabelColumn and dateSourceColumn. Flag ambiguous identities and moved event dates. Allow repeated keys only for a confirmed changelog with distinct dates. Report counts only from the current preview. The person previews and saves. If the chat cannot display the importer, offer a web Canvas proposal instead.";
 const WEB_IMPORT_INSTRUCTION =
   "For batch or CSV imports, offer the person a proposal to paste into Claude proposal in the web Canvas, then preview and save.";
 
@@ -285,6 +285,18 @@ const openImporterInput = z.object({
       columns: z.record(z.string(), z.string()),
       enumValues: z.record(z.string(), z.record(z.string(), z.string())).optional(),
       relationLookup: z.record(z.string(), z.string()).optional(),
+      recordIdColumn: z
+        .string()
+        .optional()
+        .describe(
+          "Column of existing Arrusted record UUIDs. Use instead of matchBy for backfills.",
+        ),
+      history: z
+        .boolean()
+        .optional()
+        .describe(
+          "Only for a confirmed changelog with distinct dates and stable IDs or unique text keys.",
+        ),
       effectiveStartColumn: z
         .string()
         .optional()
