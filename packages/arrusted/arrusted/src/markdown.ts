@@ -94,7 +94,12 @@ function renderElement(node: HtmlElement, parts: string[], pre: boolean): string
   }
   if (tag === "del" || tag === "s" || tag === "strike" || tag === "ins") {
     if (!content.trim()) return "";
-    return ` (${tag === "ins" ? "Inserted" : "Removed"}: ${content.trim()}) `;
+    const label = tag === "ins" ? "Inserted" : "Removed";
+    return content
+      .trim()
+      .split(/\n+/)
+      .map((line) => ` (${label}: ${line.trim()}) `)
+      .join("\n\n");
   }
   // Four leading spaces would turn a row into a Markdown code block,
   // which the document viewer omits.

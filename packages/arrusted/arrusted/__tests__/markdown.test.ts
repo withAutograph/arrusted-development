@@ -156,6 +156,18 @@ test("separates superseded values from their replacements", () => {
   expect(doc).toContain("(Removed: 500)  (Inserted: 300)");
   expect(doc).toContain("(Removed: $50)  $30");
   expect(doc).toContain("(Removed: Old) New");
+  const terms = renderDocument(
+    toMarkdown({
+      html: "<del><p>Old terms</p><p>$500</p></del><ins><p>New terms</p><p>$300</p></ins>",
+    }),
+  );
+  for (const item of [
+    "Removed: Old terms",
+    "Removed: $500",
+    "Inserted: New terms",
+    "Inserted: $300",
+  ])
+    expect(terms).toContain(`(${item})`);
 });
 
 test("indented lines remain visible in the document viewer", () => {
