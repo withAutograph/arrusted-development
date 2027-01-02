@@ -262,7 +262,7 @@ declare
   version_table text;
   version_filter text;
   row_data jsonb;
-  opening_guards jsonb;
+  version_guards jsonb;
   guard_version uuid;
   guard_row jsonb;
   guard_values jsonb;
@@ -350,13 +350,14 @@ begin
     return denied;
   end if;
 
-  -- The original opening version remains an authorization boundary even
-  -- if another publication later supplies a predecessor on the proposed date.
-  if position('"before_first"' in inspected_cs.request_fingerprint) > 0 then
+  -- Earlier rows in the draft can change ownership. Also check the original
+  -- reviewed version wherever it differs from the composed predecessor.
+  if position('"expected_version_id"' in inspected_cs.request_fingerprint) > 0 then
     select jsonb_object_agg((w->>'model_id') || '/' || (w#>>'{record_key,value}')::uuid::text ||
-      '/' || (w->>'effective_start'), w->>'expected_version_id') into opening_guards
+      '/' || (w->>'effective_start'), w->>'expected_version_id') into version_guards
     from jsonb_array_elements(inspected_cs.request_fingerprint::jsonb->'writes') w
-    where w->'before_first' = 'true'::jsonb;
+    where w->>'expected_version_id' is not null and w#>>'{record_key,type}' = 'record_id'
+      and w->>'effective_start' is not null;
   end if;
 
   for model in select value from jsonb_array_elements(coalesce(schema_json->'models', '[]'::jsonb)) loop
@@ -392,16 +393,16 @@ begin
       into old_row;
 
       guard_values := null;
-      if opening_guards is not null then
-        guard_version := (opening_guards->>(model_id || '/' || (row_data->>'record_id') ||
+      if version_guards is not null then
+        guard_version := (version_guards->>(model_id || '/' || (row_data->>'record_id') ||
           '/' || (row_data->>'effective_start')))::uuid;
-        if guard_version is not null then
+        if guard_version is not null and guard_version is distinct from (old_row->>'id')::uuid then
           execute format('select to_jsonb(v) from %I v where v.id=$1 and v.record_id=$2 and v.app_id=$3 and v.customer_id=$4%s',
             version_table, version_filter)
           using guard_version, (row_data->>'record_id')::uuid, requested_app_id, requested_customer_id
           into guard_row;
           if guard_row is null then return denied; end if;
-          -- This is an access check only. Revert has no prior data to restore.
+          -- This is an access check only. Never copy this image into a reversal.
           guard_values := kernel_policy_row_values(guard_row, model);
         end if;
       end if;

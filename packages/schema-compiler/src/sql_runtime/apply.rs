@@ -916,16 +916,16 @@ begin
       -- the replay date. Include preceding rows in this same receipt; a
       -- same-date ordinary event is the predecessor of its tombstone.
       execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and ((not $8 and v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and ($7::bigint is null or cs.applied_order < $7)) or (v.change_set_id=$4 and (v.effective_start < $5 or (v.effective_start = $5 and $6::boolean and not v.tombstones_record)))) and v.effective_start <= $5%s order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,case when v.stage=''draft'' then 1 else 0 end desc,coalesce(cs.applied_order, cs.created_order) desc,v.id desc limit 1', version_table, version_filter) using (row_json->>'record_id')::uuid, app, customer, replay_change_set_id, (row_json->>'effective_start')::date, coalesce((row_json->>'tombstones_record')::boolean, false), replay_set.applied_order, coalesce(replay_write->'before_first' = 'true'::jsonb,false) into old_row;
-      -- A backfill starts before its existing subject. Replay must reauthorize
-      -- the opening image from Save, not a later publication at this date.
+      -- A predecessor in this receipt must not replace the version authorized at Save.
       guard_values := null;
-      if replay_write->'before_first' = 'true'::jsonb then
+      if replay_write->>'expected_version_id' is not null
+        and (old_row->>'id')::uuid is distinct from (replay_write->>'expected_version_id')::uuid then
         execute format('select kernel_policy_row_values(to_jsonb(v), $5) from %s v where v.id=$1 and v.record_id=$2 and v.app_id=$3 and v.customer_id=$4%s',
           version_table, version_filter)
         using (replay_write->>'expected_version_id')::uuid, (row_json->>'record_id')::uuid, app, customer, model
         into guard_values;
         if guard_values is null then
-          perform kernel_apply_fail('authorization_denied', 'Backfill opening version unavailable');
+          perform kernel_apply_fail('authorization_denied', 'Reviewed version unavailable');
         end if;
       end if;
       old_values := case when old_row is null then null else kernel_policy_row_values(old_row, model) end;
@@ -4046,7 +4046,8 @@ begin
       policy_fields := kernel_apply_policy_write_fields(write);
       -- Earlier writes supply values, never extra authority over the original record.
       policy_old_values := case when predecessor_json is not null then kernel_policy_row_values(predecessor_json, model) end;
-      policy_guard_values := case when write->'before_first' = 'true'::jsonb then
+      policy_guard_values := case when expected_version_id is not null
+        and predecessor_id is distinct from expected_version_id then
         kernel_policy_row_values(rechecked_map->write_index::text, model) end;
       policy_new_values := kernel_apply_policy_record_values(
         snapshot, custom_output, metadata_json, many_relations_snapshot

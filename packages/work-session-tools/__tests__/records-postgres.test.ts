@@ -1345,27 +1345,37 @@ test("historical import reviewers need access to both the existing and proposed 
     ),
   ).rejects.toMatchObject({ envelope: { code: "contract_validation_failed" } });
   // A proposed ownership change must not grant permission for the next row.
-  const limited = await reviewer("Casey", "limited");
-  const history = {
-    ...earlier.input,
-    requestId: randomUUID(),
-    history: true,
-    rows: [
-      { ...earlier.input.rows[0]!, effectiveStart: "2020-01-01", values: { owner: "Casey" } },
-      { ...earlier.input.rows[0]!, effectiveStart: "2021-01-01", values: { score: "60" } },
-    ],
-  };
-  const saveHistory = (mode: "draft" | "mainline", requestId: string) =>
-    applyRecordImport(target.definition, limited, { ...history, requestId }, { mode });
-  await reviewer("Casey", "editor");
-  await saveHistory("draft", history.requestId);
-  await reviewer("Casey", "editor", false);
-  for (const attempt of [
-    () => saveHistory("draft", history.requestId),
-    () => saveHistory("draft", randomUUID()),
-    () => saveHistory("mainline", randomUUID()),
-  ])
-    await expect(attempt()).rejects.toMatchObject({ envelope: { code: "authorization_denied" } });
+  for (const [owner, firstDate, secondDate] of [
+    ["Casey", "2020-01-01", "2021-01-01"],
+    ["Dana", "2026-01-01", "2027-01-01"],
+  ] as const) {
+    const limited = await reviewer(owner, "limited");
+    const base = {
+      ...earlier.input.rows[0]!,
+      beforeFirst: firstDate < initial.asOf ? true : undefined,
+    };
+    const history = {
+      ...earlier.input,
+      requestId: randomUUID(),
+      history: true,
+      rows: [
+        { ...base, effectiveStart: firstDate, values: { owner } },
+        { ...base, effectiveStart: secondDate, values: { score: "60" } },
+      ],
+    };
+    const saveHistory = (mode: "draft" | "mainline", requestId: string) =>
+      applyRecordImport(target.definition, limited, { ...history, requestId }, { mode });
+    await reviewer(owner, "editor");
+    const draft = await saveHistory("draft", history.requestId);
+    await reviewer(owner, "editor", false);
+    for (const attempt of [
+      () => createDataClient(target.definition, limited).drafts.approve(draft.changeSetId),
+      () => saveHistory("draft", history.requestId),
+      () => saveHistory("draft", randomUUID()),
+      () => saveHistory("mainline", randomUUID()),
+    ])
+      await expect(attempt()).rejects.toMatchObject({ envelope: { code: "authorization_denied" } });
+  }
   const { changeSetId } = await applyRecordImport(target.definition, ctx, earlier.input, {
     mode: "draft",
   });
