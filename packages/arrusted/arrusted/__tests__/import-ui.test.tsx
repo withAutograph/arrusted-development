@@ -1281,6 +1281,62 @@ describe("DataImporter UI", () => {
     expect(rows[1]?.textContent).toContain("Through 2022-12-31");
   });
 
+  it.each(["removed", "deal_code"])(
+    "keeps a stale changelog repairable until the match column is unmapped (%s)",
+    (matchBy) => {
+      render(
+        <DataImporter
+          asOf="2026-01-01"
+          mode="draft"
+          model={dealModel}
+          models={[dealModel]}
+          initialSource={{
+            fileName: "history.csv",
+            headers: ["Code", "Title", "Date"],
+            rows: [{ Code: "D", Title: "Deal", Date: "2024-01-01" }],
+          }}
+          initialMapping={{
+            model: "deal",
+            columns: { Code: "", Title: "title" },
+            matchBy,
+            effectiveStartColumn: "Date",
+            history: true,
+          }}
+          onPreview={vi.fn()}
+          onSave={vi.fn()}
+        />,
+      );
+      const history = () =>
+        screen.queryByRole("checkbox", {
+          name: /Import as a changelog/,
+        }) as HTMLInputElement | null;
+      expect(history()?.checked).toBe(true);
+      fireEvent.change(screen.getByLabelText("Map column Title"), { target: { value: "" } });
+      expect(history()?.checked).toBe(true);
+      if (matchBy === "deal_code")
+        expect((screen.getByLabelText("Match existing by") as HTMLSelectElement).value).toBe(
+          matchBy,
+        );
+      fireEvent.change(screen.getByLabelText("Map column Code"), {
+        target: { value: "deal_code" },
+      });
+      expect(history()?.checked).toBe(true);
+      fireEvent.change(screen.getByLabelText("Match existing by"), {
+        target: { value: "deal_code" },
+      });
+      expect(history()?.checked).toBe(true);
+      fireEvent.change(screen.getByLabelText("Map column Code"), { target: { value: "" } });
+      expect(history()).toBeNull();
+      fireEvent.change(screen.getByLabelText("Map column Code"), {
+        target: { value: "deal_code" },
+      });
+      fireEvent.change(screen.getByLabelText("Match existing by"), {
+        target: { value: "deal_code" },
+      });
+      expect(history()?.checked).toBe(false);
+    },
+  );
+
   it("filters unchanged rows and shows authorized differences using the original row numbers", async () => {
     const newWarehouse = "22222222-2222-4222-8222-222222222222";
     const frozenInput = { requestId: "only-one-write" };

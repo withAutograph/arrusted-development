@@ -858,6 +858,7 @@ returns void language plpgsql volatile security invoker set search_path from cur
 as $kernel_apply$
 declare replay_set record; replay_schema jsonb; model jsonb; model_id text; version_table text; version_filter text := ''; row_json jsonb; old_row jsonb; old_values jsonb; new_values jsonb; fields jsonb; read_fields jsonb; operation text;
   replay_write jsonb;
+  guard_values jsonb;
   replay_writes jsonb;
   replay_matches bigint;
   relation_field jsonb;
@@ -914,16 +915,16 @@ begin
       -- image is selected from preceding audit events rather than visibility at
       -- the replay date. Include preceding rows in this same receipt; a
       -- same-date ordinary event is the predecessor of its tombstone.
-      execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and ((v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and ($7::bigint is null or cs.applied_order < $7)) or (v.change_set_id=$4 and (v.effective_start < $5 or (v.effective_start = $5 and $6::boolean and not v.tombstones_record)))) and v.effective_start <= $5%s order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,case when v.stage=''draft'' then 1 else 0 end desc,coalesce(cs.applied_order, cs.created_order) desc,v.id desc limit 1', version_table, version_filter) using (row_json->>'record_id')::uuid, app, customer, replay_change_set_id, (row_json->>'effective_start')::date, coalesce((row_json->>'tombstones_record')::boolean, false), replay_set.applied_order into old_row;
+      execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and ((not $8 and v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and ($7::bigint is null or cs.applied_order < $7)) or (v.change_set_id=$4 and (v.effective_start < $5 or (v.effective_start = $5 and $6::boolean and not v.tombstones_record)))) and v.effective_start <= $5%s order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,case when v.stage=''draft'' then 1 else 0 end desc,coalesce(cs.applied_order, cs.created_order) desc,v.id desc limit 1', version_table, version_filter) using (row_json->>'record_id')::uuid, app, customer, replay_change_set_id, (row_json->>'effective_start')::date, coalesce((row_json->>'tombstones_record')::boolean, false), replay_set.applied_order, coalesce(replay_write->'before_first' = 'true'::jsonb,false) into old_row;
       -- A backfill starts before its existing subject. Replay must reauthorize
       -- the opening image from Save, not a later publication at this date.
-      if replay_write->'before_first' = 'true'::jsonb
-        and (old_row->>'change_set_id')::bigint is distinct from replay_change_set_id then
-        execute format('select to_jsonb(v) from %s v where v.id=$1 and v.record_id=$2 and v.app_id=$3 and v.customer_id=$4%s',
+      guard_values := null;
+      if replay_write->'before_first' = 'true'::jsonb then
+        execute format('select kernel_policy_row_values(to_jsonb(v), $5) from %s v where v.id=$1 and v.record_id=$2 and v.app_id=$3 and v.customer_id=$4%s',
           version_table, version_filter)
-        using (replay_write->>'expected_version_id')::uuid, (row_json->>'record_id')::uuid, app, customer
-        into old_row;
-        if old_row is null then
+        using (replay_write->>'expected_version_id')::uuid, (row_json->>'record_id')::uuid, app, customer, model
+        into guard_values;
+        if guard_values is null then
           perform kernel_apply_fail('authorization_denied', 'Backfill opening version unavailable');
         end if;
       end if;
@@ -934,10 +935,12 @@ begin
       else operation := 'update'; fields := kernel_apply_policy_write_fields(replay_write); end if;
       read_fields := kernel_policy_required_read_fields(operation, fields, old_values, old_row->'metadata');
       if not kernel_policy_required_fields_allowed(policy, model_id, operation, fields)
-        or (operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, operation, fields, old_values))
+        or (operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, operation, fields, coalesce(old_values, guard_values)))
+        or (guard_values is not null and old_values is not null and not kernel_policy_record_allowed(policy, model_id, operation, fields, guard_values))
         or (operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, operation, fields, new_values))
         or not kernel_policy_required_fields_allowed(policy, model_id, 'read', read_fields)
-        or (operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, old_values))
+        or (operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, coalesce(old_values, guard_values)))
+        or (guard_values is not null and old_values is not null and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, guard_values))
         or (operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, new_values)) then
         perform kernel_apply_fail('authorization_denied', 'Replay is not authorized under the current policy', 'idempotency_key', 'replay_not_authorized', model_id);
       end if;
@@ -2609,6 +2612,7 @@ declare
   policy_fields jsonb;
   policy_read_fields jsonb;
   policy_old_values jsonb;
+  policy_guard_values jsonb;
   policy_new_values jsonb;
   policy_operation text;
   interval_scope jsonb;
@@ -4040,10 +4044,10 @@ begin
 
     if policy_declared and not installer_seed then
       policy_fields := kernel_apply_policy_write_fields(write);
-      policy_old_values := case
-        when predecessor_json is not null then kernel_policy_row_values(predecessor_json, model)
-        when write->'before_first' = 'true'::jsonb then kernel_policy_row_values(rechecked_map->write_index::text, model)
-        else null end;
+      -- Earlier writes supply values, never extra authority over the original record.
+      policy_old_values := case when predecessor_json is not null then kernel_policy_row_values(predecessor_json, model) end;
+      policy_guard_values := case when write->'before_first' = 'true'::jsonb then
+        kernel_policy_row_values(rechecked_map->write_index::text, model) end;
       policy_new_values := kernel_apply_policy_record_values(
         snapshot, custom_output, metadata_json, many_relations_snapshot
       ) || jsonb_build_object('$id', record_id);
@@ -4059,10 +4063,12 @@ begin
         policy_operation, policy_fields, policy_old_values, predecessor_json->'metadata'
       );
       if not kernel_policy_required_fields_allowed(policy, model_id, policy_operation, policy_fields)
-        or (policy_operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, policy_operation, policy_fields, policy_old_values))
+        or (policy_operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, policy_operation, policy_fields, coalesce(policy_old_values, policy_guard_values)))
+        or (policy_guard_values is not null and policy_old_values is not null and not kernel_policy_record_allowed(policy, model_id, policy_operation, policy_fields, policy_guard_values))
         or (policy_operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, policy_operation, policy_fields, policy_new_values))
         or not kernel_policy_required_fields_allowed(policy, model_id, 'read', policy_read_fields)
-        or (policy_operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, policy_old_values))
+        or (policy_operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, coalesce(policy_old_values, policy_guard_values)))
+        or (policy_guard_values is not null and policy_old_values is not null and not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, policy_guard_values))
         or (policy_operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, policy_new_values))
       then
         perform kernel_apply_fail(

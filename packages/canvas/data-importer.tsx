@@ -274,7 +274,7 @@ function reconcileMappingForSource(
     });
   }
   const validMatchBy =
-    mapping.matchBy && fieldsMap.get(mapping.matchBy)?.is_unique === true
+    !mapping.recordIdColumn && mapping.matchBy && fieldsMap.get(mapping.matchBy)?.is_unique === true
       ? mapping.matchBy
       : undefined;
   const validEffectiveStartColumn =
@@ -529,6 +529,12 @@ export function DataImporter({
   );
 
   const uncertainPreview = saveUncertain ? previewState : null;
+  // Keep stale saved changelogs visible until the user repairs or disables them.
+  const canUseHistory =
+    model.temporal !== "timeless" &&
+    mapping?.effectiveStartColumn &&
+    (mapping.recordIdColumn ||
+      uniqueFields.some((f) => f.id === mapping.matchBy && f.type === "text"));
   const locked = previewing || previewState !== null || saving || saveUncertain || savingMapping;
   const hasSourceRowOrder =
     previewState !== null && previewState.rows.length === previewState.rowNumbers.length;
@@ -702,8 +708,6 @@ export function DataImporter({
     });
 
     const mappedTargets = new Set(Object.values(nextColumns).filter(Boolean));
-    const nextMatchBy =
-      mapping.matchBy && mappedTargets.has(mapping.matchBy) ? mapping.matchBy : undefined;
 
     const nextRelationLookup: Record<string, string> = {};
     for (const [fieldId, lookupId] of Object.entries(mapping.relationLookup ?? {})) {
@@ -725,8 +729,14 @@ export function DataImporter({
     const next = { ...mapping, columns: nextColumns };
     if (Object.keys(nextRelationLookup).length > 0) next.relationLookup = nextRelationLookup;
     else delete next.relationLookup;
-    if (nextMatchBy) next.matchBy = nextMatchBy;
-    else delete next.matchBy;
+    if (
+      mapping.matchBy &&
+      mapping.columns[header] === mapping.matchBy &&
+      !mappedTargets.has(mapping.matchBy)
+    ) {
+      delete next.matchBy;
+      delete next.history;
+    }
     setMapping(next);
   }
 
@@ -1413,23 +1423,22 @@ export function DataImporter({
                   </optgroup>
                 </select>
               </label>
-              {model.temporal !== "timeless" &&
-                mapping.effectiveStartColumn &&
-                (mapping.recordIdColumn ||
-                  uniqueFields.some((f) => f.id === mapping.matchBy && f.type === "text")) && (
-                  <label className="flex items-center gap-2 text-[length:var(--text-caption)]">
-                    <input
-                      type="checkbox"
-                      disabled={locked}
-                      checked={!!mapping.history}
-                      onChange={(event) => {
-                        invalidatePreview();
-                        setMapping({ ...mapping, history: event.target.checked });
-                      }}
-                    />
-                    Import as a changelog (multiple dates per record)
-                  </label>
-                )}
+              {(mapping.history || canUseHistory) && (
+                <label className="flex items-center gap-2 text-[length:var(--text-caption)]">
+                  <input
+                    type="checkbox"
+                    disabled={locked}
+                    checked={!!mapping.history}
+                    onChange={(event) => {
+                      invalidatePreview();
+                      setMapping({ ...mapping, history: event.target.checked });
+                    }}
+                  />
+                  Import as a changelog (multiple dates per record)
+                  {!canUseHistory &&
+                    " — Choose a dated model, date column and stable ID or unique text field, or turn this off."}
+                </label>
+              )}
             </div>
 
             {!previewState && (

@@ -1268,15 +1268,17 @@ test("historical import reviewers need access to both the existing and proposed 
     "backfill-review",
     `
     authorization: {
-      roles: [{id:"editor",label:"Editor"},{id:"own",label:"Own"},{id:"updater",label:"Updater"}]
+      roles: [{id:"editor",label:"Editor"},{id:"own",label:"Own"},{id:"updater",label:"Updater"},{id:"limited",label:"Limited"}]
       grants: [
         {role:"editor",model:"item",operations:["read","create","update","history"],read_fields:["$id","$version","owner","score"],write_fields:["owner","score"],record:{kind:"all"}},
         {role:"own",model:"item",operations:["read","create","update","history"],read_fields:["$id","$version","owner","score"],write_fields:["owner","score"],record:{kind:"actor_equals_field",field:"owner"}},
+        {role:"limited",model:"item",operations:["read","history","update"],read_fields:["$id","$version","owner","score"],write_fields:["owner"],record:{kind:"all"}},
+        {role:"limited",model:"item",operations:["update"],write_fields:["score"],record:{kind:"actor_equals_field",field:"owner"}},
         {role:"updater",model:"item",operations:["read","update","history"],read_fields:["$id","$version","owner","score"],write_fields:["owner","score"],record:{kind:"all"}},
       ]
     }`,
   );
-  async function reviewer(actorId: string, role: string) {
+  async function reviewer(actorId: string, role: string, active = true) {
     const binding = await target.owner.query(
       "select kernel_bind_actor_membership($1::jsonb) result",
       [
@@ -1287,7 +1289,8 @@ test("historical import reviewers need access to both the existing and proposed 
           actor_id: actorId,
           actor_kind: "human",
           role,
-          fence_generation: 1,
+          active,
+          fence_generation: active ? 1 : 2,
         }),
       ],
     );
@@ -1341,6 +1344,28 @@ test("historical import reviewers need access to both the existing and proposed 
       }),
     ),
   ).rejects.toMatchObject({ envelope: { code: "contract_validation_failed" } });
+  // A proposed ownership change must not grant permission for the next row.
+  const limited = await reviewer("Casey", "limited");
+  const history = {
+    ...earlier.input,
+    requestId: randomUUID(),
+    history: true,
+    rows: [
+      { ...earlier.input.rows[0]!, effectiveStart: "2020-01-01", values: { owner: "Casey" } },
+      { ...earlier.input.rows[0]!, effectiveStart: "2021-01-01", values: { score: "60" } },
+    ],
+  };
+  const saveHistory = (mode: "draft" | "mainline", requestId: string) =>
+    applyRecordImport(target.definition, limited, { ...history, requestId }, { mode });
+  await reviewer("Casey", "editor");
+  await saveHistory("draft", history.requestId);
+  await reviewer("Casey", "editor", false);
+  for (const attempt of [
+    () => saveHistory("draft", history.requestId),
+    () => saveHistory("draft", randomUUID()),
+    () => saveHistory("mainline", randomUUID()),
+  ])
+    await expect(attempt()).rejects.toMatchObject({ envelope: { code: "authorization_denied" } });
   const { changeSetId } = await applyRecordImport(target.definition, ctx, earlier.input, {
     mode: "draft",
   });
@@ -1373,6 +1398,9 @@ test("historical import reviewers need access to both the existing and proposed 
   );
   const updater = createDataClient(target.definition, await reviewer("Chris", "updater"));
   await updater.drafts.approve(changeSetId);
+  // Receipt replay checks the original images even when a later publication
+  // is no longer readable by the person who saved this pending draft.
+  expect((await saveOwn()).changeSetId).toBe(saved.changeSetId);
   await expect(bob.drafts.diff(stale.changeSetId)).rejects.toMatchObject({
     envelope: { code: "authorization_denied" },
   });
