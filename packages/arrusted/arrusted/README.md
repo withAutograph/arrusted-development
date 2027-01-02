@@ -645,8 +645,13 @@ rows become text separated by pipes, with a slash for line breaks inside a cell.
 Merged cells, exact list styling and emphasis across blocks can lose formatting.
 This is a text conversion. It skips hidden attributes and inline display:none,
 without evaluating stylesheets. HTML over 100 levels deep raises a RangeError.
-Keep the original message separately if exact wording or layout is evidence.
+The viewer has no revision marks. The converter labels inserted and struck text
+as “Inserted” and “Removed” and writes raised and lowered text as `^(...)`
+and `_(...)`. Treat this as a reading copy. Keep the original message separately
+if exact wording or layout is evidence.
 Render the result with `MarkdownDocument`. Use `RichTextEditor` only when editing.
+Client components can import `isPdfValue` and `PdfValue` from `arrusted/ui/documents`
+alongside `PdfAttachmentInput`.
 
 ```tsx
 import { PdfAttachmentInput } from "arrusted/ui/documents";

@@ -92,6 +92,8 @@ test.each(["hidden", 'style="display:none"'])(
 );
 
 test("an email preheader alone does not replace a plain text body", () => {
+  const html = "<p><span>Pay 17</span>&nbsp;&zwnj;&nbsp;<span>200</span></p>";
+  expect(renderDocument(toMarkdown({ html }))).toContain("Pay 17 200");
   expect(
     toMarkdown({
       html: '<div>&zwnj;&nbsp;</div><ol start="4"><li hidden>Preview</li></ol><span style="color:red; display: none">Hidden</span>',
@@ -217,4 +219,25 @@ test("quotes pipe-containing cells and preserves literal entities in links", () 
   const doc = renderDocument(toMarkdown({ html }));
   expect(doc).toContain("“Plan A | January” | $500");
   expect(doc).toContain('href="/?token=a&amp;copy;b"');
+});
+
+test("ordinary ordered starts and nested lists keep list semantics", () => {
+  const doc = renderDocument(
+    toMarkdown({
+      html: '<ol start="1"><li>First<ul><li>Second</li></ul></li></ol><ol start="4"><li>Fourth</li></ol>',
+    }),
+  );
+  expect(doc).toContain("<ol><li><p>First</p><ul>");
+  expect(doc).toContain("<p>4. Fourth</p>");
+  expect(
+    renderDocument(toMarkdown({ html: "<ol reversed><li hidden>X</li><li>Y</li></ol>" })),
+  ).toContain("1. Y");
+});
+
+test("removed headings and lists keep labels without Markdown markers", () => {
+  const doc = renderDocument(
+    toMarkdown({ html: "<del><h2>Old terms</h2><ul><li>Item</li></ul></del>" }),
+  );
+  expect(doc).toContain("(Removed: Old terms)");
+  expect(doc).toContain("(Removed: Item)");
 });

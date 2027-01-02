@@ -45,10 +45,12 @@ function renderList(node: HtmlElement, items: string[]): string {
       ? child.attrs.find((attr) => attr.name === "value")?.value
       : undefined,
   );
-  // Markdown readers renumber lists. Keep custom ordinals as literal text.
-  const literal = ordered && (reversed || start || overrides.some((value) => value !== undefined));
-  const count = node.childNodes.filter(
-    (child) => "tagName" in child && child.tagName === "li",
+  // Adjacent Markdown lists can merge and renumber explicit ordinals.
+  const literal =
+    ordered &&
+    (reversed || (start && start.value !== "1") || overrides.some((value) => value !== undefined));
+  const count = items.filter(
+    (item, i) => item.trim() && node.childNodes[i]?.nodeName === "li",
   ).length;
   let ordinal = Number.parseInt(start?.value ?? "", 10);
   if (!Number.isFinite(ordinal)) ordinal = reversed ? count : 1;
@@ -98,7 +100,8 @@ function renderElement(node: HtmlElement, parts: string[], pre: boolean): string
     return content
       .trim()
       .split(/\n+/)
-      .map((line) => ` (${label}: ${line.trim()}) `)
+      .map((line) => line.trim().replace(/^(?:#{1,3}|-) /, ""))
+      .map((line) => ` (${label}: ${line}) `)
       .join("\n\n");
   }
   // Four leading spaces would turn a row into a Markdown code block,
@@ -181,7 +184,8 @@ function renderHtml(html: string): string {
   function render(node: HtmlNode, depth: number, pre: boolean): string {
     if (depth > 100) throw new RangeError("HTML body exceeds 100 levels of nesting");
     if ("value" in node) {
-      if (!/[^\s\p{Cf}]/u.test(node.value) && node.value.trim()) return "";
+      if (!/[^\s\p{Cf}]/u.test(node.value) && node.value.trim())
+        return /\s/.test(node.value) ? " " : "";
       return pre
         ? escapeText(node.value).replace(/\r?\n/g, "\n\n")
         : escapeText(node.value.replace(/[\t\r\n\f ]+/g, " "));
