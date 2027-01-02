@@ -112,6 +112,7 @@ test("history groups fields and distinguishes a hidden value, deletion and resto
     },
   ]);
   const events = await recordEvents(definition, context, model, recordId);
+  expect(events?.[0]?.changeId).toBe(4);
   expect(events?.map((e) => e.label)).toEqual([
     "Updated Stage",
     "Restored",

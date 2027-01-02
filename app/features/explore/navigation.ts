@@ -112,6 +112,7 @@ export async function recordEvents(
           : "Record version";
     return {
       version: event.version_id,
+      changeId: event.change_set_id,
       date: event.effective_start,
       available: event.stage !== "reverted" && !event.tombstones_record,
       label: event.stage === "reverted" ? action + " (reverted)" : action,

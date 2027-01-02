@@ -1406,6 +1406,15 @@ export function createCanvasHost(config: CanvasHostConfig) {
         authors: data.actorNames?.() !== undefined,
       };
     },
+    /** Check the same change and current role as Review without forwarding any discussion. */
+    async canReadChange(id: number): Promise<boolean> {
+      const result = await readCall({
+        read: "threads",
+        operation: "get",
+        input: { change_set_id: id },
+      });
+      return result.ok;
+    },
     sessions: {
       /** Page read: the viewer's active sessions, most recently updated first. */
       async list(): Promise<CanvasSessionSummary[]> {
