@@ -13,6 +13,10 @@ export type ImportMapping = {
    * `columns` (e.g. `hire_date`) or an unmapped date column.
    */
   effectiveStartColumn?: string;
+  /** Existing Arrusted UUID. Never interpreted as a new record. */
+  recordIdColumn?: string;
+  /** Confirmed changelog with distinct dates per record. */
+  history?: boolean;
   /** Use the batch `asOf` for blank cells in `effectiveStartColumn`. */
   useImportDateForBlanks?: boolean;
   /** Optional source CSV header supplying descriptive change labels for preview. */
@@ -75,7 +79,28 @@ export function readRowEffectiveStart(
 }
 
 export function validateImportMappingDateOptions(mapping: ImportMapping): void {
-  for (const header of ["effectiveStartColumn", "changeLabelColumn", "dateSourceColumn"] as const) {
+  if (mapping.history !== undefined && typeof mapping.history !== "boolean")
+    throw new WorkSessionToolInputError("Invalid history option.");
+  if (
+    mapping.recordIdColumn !== undefined &&
+    (!mapping.recordIdColumn || mapping.matchBy !== undefined)
+  )
+    throw new WorkSessionToolInputError(
+      "Choose either a record ID column or a unique match field.",
+    );
+  if (
+    mapping.history &&
+    (!(mapping.recordIdColumn || mapping.matchBy) || !mapping.effectiveStartColumn)
+  )
+    throw new WorkSessionToolInputError(
+      "Choose a stable key and an effective date column for history.",
+    );
+  for (const header of [
+    "recordIdColumn",
+    "effectiveStartColumn",
+    "changeLabelColumn",
+    "dateSourceColumn",
+  ] as const) {
     if (mapping[header] !== undefined && typeof mapping[header] !== "string") {
       throw new WorkSessionToolInputError(`Invalid ${header}.`);
     }
@@ -126,7 +151,7 @@ export type ResolvedRelationMap = ReadonlyMap<
 >;
 
 export type ImportTransformResult = {
-  rows: { values: Record<string, unknown>; effectiveStart?: string }[];
+  rows: { values: Record<string, unknown>; effectiveStart?: string; recordId?: string }[];
   issues: ImportMappingIssue[];
 };
 
@@ -514,7 +539,7 @@ export function applyImportMapping(input: {
     return { rows: [], issues: [missingDateColumn] };
   }
 
-  const transformedRows: { values: Record<string, unknown>; effectiveStart?: string }[] = [];
+  const transformedRows: ImportTransformResult["rows"] = [];
 
   for (let index = 0; index < input.rows.length; index++) {
     const sourceRow = input.rows[index]!;
@@ -618,9 +643,16 @@ export function applyImportMapping(input: {
       setOwnProperty(values, field.id, finalValue);
     }
 
+    const idColumn = input.mapping.recordIdColumn;
+    const id = idColumn && Object.hasOwn(sourceRow, idColumn) ? sourceRow[idColumn] : undefined;
+    if (idColumn && (typeof id !== "string" || !uuidPattern.test(id.trim())))
+      throw new ImportRowError(rowNumber, "choose an existing Arrusted record ID.");
     transformedRows.push({
+      ...(typeof id === "string" ? { recordId: id.trim() } : {}),
       values,
-      ...(rowEffectiveStart !== undefined ? { effectiveStart: rowEffectiveStart } : {}),
+      ...(rowEffectiveStart !== undefined || (input.mapping.history && rowDate)
+        ? { effectiveStart: rowDate }
+        : {}),
     });
   }
 

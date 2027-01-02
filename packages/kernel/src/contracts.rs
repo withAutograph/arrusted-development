@@ -1496,6 +1496,9 @@ pub struct RowVersionWrite {
     pub new_record_id: Option<RecordId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_version_id: Option<RecordId>,
+    /// Guard an insertion before the first published version against that version.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub before_first: bool,
     pub effective_start: NaiveDate,
     #[serde(default)]
     pub values: Option<BTreeMap<FieldId, FieldValue>>,
@@ -1520,6 +1523,7 @@ impl Default for RowVersionWrite {
             record_key: None,
             new_record_id: None,
             expected_version_id: None,
+            before_first: false,
             effective_start: NaiveDate::from_ymd_opt(1970, 1, 1).expect("valid epoch date"),
             values: None,
             custom_fields: None,

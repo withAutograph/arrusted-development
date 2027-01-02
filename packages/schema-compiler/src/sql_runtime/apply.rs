@@ -5,6 +5,10 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
         function("kernel_apply_identifier(text)", IDENTIFIER_SQL),
         function("kernel_apply_model_dates(jsonb,jsonb,boolean)", MODEL_DATES_SQL),
         function(
+            "kernel_apply_consistent_versions(jsonb)",
+            CONSISTENT_VERSIONS_SQL,
+        ),
+        function(
             "kernel_apply_normalize_lookup_label(text)",
             super::lookups::LOOKUP_NORMALIZE_LABEL,
         ),
@@ -818,6 +822,23 @@ end;
 $kernel_apply$;
 "#;
 
+// Save, replay and review must agree on which records have a reviewed baseline.
+const CONSISTENT_VERSIONS_SQL: &str = r#"
+create or replace function kernel_apply_consistent_versions(writes jsonb)
+returns boolean language sql immutable security invoker set search_path from current
+as $kernel_apply$
+  select not exists (
+    select 1 from jsonb_array_elements(writes) w
+    where w#>>'{record_key,type}' = 'record_id'
+    group by w->>'model_id', (w#>>'{record_key,value}')::uuid
+    having count(w->>'expected_version_id') > 0 and (
+      count(w->>'expected_version_id') <> count(*) or
+      bool_or(coalesce(w->>'effective_start','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    )
+  )
+$kernel_apply$;
+"#;
+
 // Every version of a newly created subject uses the same new_record_id.
 // Move only the earliest date, regardless of input order. Tied dates stay
 // tied for normal duplicate detection. Anonymous creates are independent.
@@ -858,6 +879,7 @@ returns void language plpgsql volatile security invoker set search_path from cur
 as $kernel_apply$
 declare replay_set record; replay_schema jsonb; model jsonb; model_id text; version_table text; version_filter text := ''; row_json jsonb; old_row jsonb; old_values jsonb; new_values jsonb; fields jsonb; read_fields jsonb; operation text;
   replay_write jsonb;
+  guard_values jsonb;
   replay_writes jsonb;
   replay_matches bigint;
   relation_field jsonb;
@@ -871,6 +893,9 @@ declare replay_set record; replay_schema jsonb; model jsonb; model_id text; vers
   relation_as_of date;
 begin
   -- Integration receipts can also enter here without going through apply.
+  if not kernel_apply_consistent_versions(replay_request->'writes') then
+    perform kernel_apply_fail('authorization_denied', 'Receipt cannot be verified');
+  end if;
   policy := kernel_policy_resolve_memberships(policy);
   select schema_revision_id, created_with_mode, status, applied_order, replay_subjects into replay_set from change_set where id = replay_change_set_id and app_id = app and customer_id = customer;
   if not found then perform kernel_apply_fail('schema_drift', 'Schema drift detected', 'idempotency_key', 'replay_change_set_missing', replay_change_set_id::text); end if;
@@ -914,7 +939,19 @@ begin
       -- image is selected from preceding audit events rather than visibility at
       -- the replay date. Include preceding rows in this same receipt; a
       -- same-date ordinary event is the predecessor of its tombstone.
-      execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and ((v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and ($7::bigint is null or cs.applied_order < $7)) or (v.change_set_id=$4 and (v.effective_start < $5 or (v.effective_start = $5 and $6::boolean and not v.tombstones_record)))) and v.effective_start <= $5%s order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,case when v.stage=''draft'' then 1 else 0 end desc,coalesce(cs.applied_order, cs.created_order) desc,v.id desc limit 1', version_table, version_filter) using (row_json->>'record_id')::uuid, app, customer, replay_change_set_id, (row_json->>'effective_start')::date, coalesce((row_json->>'tombstones_record')::boolean, false), replay_set.applied_order into old_row;
+      execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and ((not $8 and v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and ($7::bigint is null or cs.applied_order < $7)) or (v.change_set_id=$4 and (v.effective_start < $5 or (v.effective_start = $5 and $6::boolean and not v.tombstones_record)))) and v.effective_start <= $5%s order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,case when v.stage=''draft'' then 1 else 0 end desc,coalesce(cs.applied_order, cs.created_order) desc,v.id desc limit 1', version_table, version_filter) using (row_json->>'record_id')::uuid, app, customer, replay_change_set_id, (row_json->>'effective_start')::date, coalesce((row_json->>'tombstones_record')::boolean, false), replay_set.applied_order, coalesce(replay_write->'before_first' = 'true'::jsonb,false) into old_row;
+      -- A predecessor in this receipt must not replace the version authorized at Save.
+      guard_values := null;
+      if replay_write->>'expected_version_id' is not null
+        and (old_row->>'id')::uuid is distinct from (replay_write->>'expected_version_id')::uuid then
+        execute format('select kernel_policy_row_values(to_jsonb(v), $5) from %s v where v.id=$1 and v.record_id=$2 and v.app_id=$3 and v.customer_id=$4%s',
+          version_table, version_filter)
+        using (replay_write->>'expected_version_id')::uuid, (row_json->>'record_id')::uuid, app, customer, model
+        into guard_values;
+        if guard_values is null then
+          perform kernel_apply_fail('authorization_denied', 'Reviewed version unavailable');
+        end if;
+      end if;
       old_values := case when old_row is null then null else kernel_policy_row_values(old_row, model) end;
       new_values := kernel_policy_row_values(row_json, model);
       if coalesce((row_json->>'tombstones_record')::boolean, false) then operation := 'delete'; fields := '[]'::jsonb;
@@ -922,10 +959,12 @@ begin
       else operation := 'update'; fields := kernel_apply_policy_write_fields(replay_write); end if;
       read_fields := kernel_policy_required_read_fields(operation, fields, old_values, old_row->'metadata');
       if not kernel_policy_required_fields_allowed(policy, model_id, operation, fields)
-        or (operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, operation, fields, old_values))
+        or (operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, operation, fields, coalesce(old_values, guard_values)))
+        or (guard_values is not null and old_values is not null and not kernel_policy_record_allowed(policy, model_id, operation, fields, guard_values))
         or (operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, operation, fields, new_values))
         or not kernel_policy_required_fields_allowed(policy, model_id, 'read', read_fields)
-        or (operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, old_values))
+        or (operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, coalesce(old_values, guard_values)))
+        or (guard_values is not null and old_values is not null and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, guard_values))
         or (operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, new_values)) then
         perform kernel_apply_fail('authorization_denied', 'Replay is not authorized under the current policy', 'idempotency_key', 'replay_not_authorized', model_id);
       end if;
@@ -2092,6 +2131,19 @@ as $kernel$
 declare
   baseline jsonb;
 begin
+  -- A NULL date requests the first published image as a backfill guard.
+  -- Resolve same-day revisions with exactly the ordinary visibility ordering.
+  if as_of is null then
+    if is_lookup then
+      select min(v.effective_start) into as_of from lookup_version v
+      where v.record_id=subject_record_id and v.app_id=scoped_app_id
+        and v.customer_id=scoped_customer_id and v.model_id=subject_model_id and v.stage='mainline';
+    else
+      execute format('select min(effective_start) from %I where record_id=$1 and app_id=$2 and customer_id=$3 and stage=''mainline''',
+        kernel_apply_identifier(kernel_apply_identifier(subject_model_id) || '_version'))
+        into as_of using subject_record_id, scoped_app_id, scoped_customer_id;
+    end if;
+  end if;
   if is_lookup then
     select to_jsonb(v) || jsonb_build_object('__applied_order', cs.applied_order) into baseline
     from lookup_version v join change_set cs
@@ -2584,6 +2636,7 @@ declare
   policy_fields jsonb;
   policy_read_fields jsonb;
   policy_old_values jsonb;
+  policy_guard_values jsonb;
   policy_new_values jsonb;
   policy_operation text;
   interval_scope jsonb;
@@ -3016,7 +3069,17 @@ begin
     if record_key is not null and write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb then
       perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].new_record_id', 'conflicting_write_subject', 'writes must identify either an existing subject or a new record, not both');
     end if;
+    if write ? 'before_first' and (jsonb_typeof(write->'before_first') <> 'boolean'
+      or (write->'before_first' = 'true'::jsonb and (write->>'expected_version_id' is null or tombstone
+        or write#>>'{record_key,type}' is distinct from 'record_id'))) then
+      perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].before_first', 'invalid_backfill_guard');
+    end if;
     if write ? 'expected_version_id' and write->'expected_version_id' <> 'null'::jsonb then
+      -- Draft review keys the saved version by the same calendar date as the stored row.
+      if effective_start is null or not isfinite(effective_start)
+        or write->'effective_start' is distinct from to_jsonb(effective_start) then
+        perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].effective_start', 'invalid_effective_start', 'Use YYYY-MM-DD for the effective date.');
+      end if;
       if jsonb_typeof(write->'expected_version_id') <> 'string' then
         perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].expected_version_id', 'invalid_expected_version_id', 'expected_version_id must be a UUID');
       end if;
@@ -3286,7 +3349,8 @@ begin
 
     -- Capture the predecessor before locking; it is re-read after the canonical lock set.
     row_json := kernel_apply_read_baseline(
-      app_id, customer_id, model_id, record_id, effective_start, is_lookup
+      app_id, customer_id, model_id, record_id,
+      case when write->'before_first' = 'true'::jsonb then null else effective_start end, is_lookup
     );
     baseline_map := baseline_map || jsonb_build_object(write_index::text, coalesce(row_json, 'null'::jsonb));
 
@@ -3306,6 +3370,8 @@ begin
       end if;
     end if;
 
+    -- Never inherit values or relations from the future guard image.
+    if write->'before_first' = 'true'::jsonb then row_json := null; end if;
     -- Incoming and inherited relation targets join the canonical lock set.
     for relation_field in select value from jsonb_array_elements(coalesce(model->'fields', '[]'::jsonb)) item(value) where value->>'type' = 'relation' loop
       field_id := relation_field->>'id';
@@ -3526,11 +3592,13 @@ begin
     record_id := (subject_map->>write_index::text)::uuid;
     effective_start := (write->>'effective_start')::date;
     rechecked_json := kernel_apply_read_baseline(
-      app_id, customer_id, model_id, record_id, effective_start, is_lookup
+      app_id, customer_id, model_id, record_id,
+      case when write->'before_first' = 'true'::jsonb then null else effective_start end, is_lookup
     );
     if (not policy_declared or installer_seed) and write->>'expected_version_id' is not null then
       expected_version_id := (write->>'expected_version_id')::uuid;
       if (rechecked_json->>'id')::uuid is distinct from expected_version_id
+        or (write->'before_first' = 'true'::jsonb and (rechecked_json->>'effective_start')::date <= effective_start)
         or (rechecked_json->>'tombstones_record')::boolean
       then
         perform kernel_apply_fail('version_conflict', 'This record has changed. Reload and try again.');
@@ -4004,8 +4072,11 @@ begin
 
     if policy_declared and not installer_seed then
       policy_fields := kernel_apply_policy_write_fields(write);
-      policy_old_values := case when predecessor_json is null then null else
-        kernel_policy_row_values(predecessor_json, model) end;
+      -- Earlier writes supply values, never extra authority over the original record.
+      policy_old_values := case when predecessor_json is not null then kernel_policy_row_values(predecessor_json, model) end;
+      policy_guard_values := case when expected_version_id is not null
+        and predecessor_id is distinct from expected_version_id then
+        kernel_policy_row_values(rechecked_map->write_index::text, model) end;
       policy_new_values := kernel_apply_policy_record_values(
         snapshot, custom_output, metadata_json, many_relations_snapshot
       ) || jsonb_build_object('$id', record_id);
@@ -4021,10 +4092,12 @@ begin
         policy_operation, policy_fields, policy_old_values, predecessor_json->'metadata'
       );
       if not kernel_policy_required_fields_allowed(policy, model_id, policy_operation, policy_fields)
-        or (policy_operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, policy_operation, policy_fields, policy_old_values))
+        or (policy_operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, policy_operation, policy_fields, coalesce(policy_old_values, policy_guard_values)))
+        or (policy_guard_values is not null and policy_old_values is not null and not kernel_policy_record_allowed(policy, model_id, policy_operation, policy_fields, policy_guard_values))
         or (policy_operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, policy_operation, policy_fields, policy_new_values))
         or not kernel_policy_required_fields_allowed(policy, model_id, 'read', policy_read_fields)
-        or (policy_operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, policy_old_values))
+        or (policy_operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, coalesce(policy_old_values, policy_guard_values)))
+        or (policy_guard_values is not null and policy_old_values is not null and not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, policy_guard_values))
         or (policy_operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, policy_new_values))
       then
         perform kernel_apply_fail(
@@ -4037,6 +4110,7 @@ begin
         -- A preceding write can supply the predecessor for authorization; the
         -- guard still compares against the locked, pre-apply mainline baseline.
         if (rechecked_json->>'id')::uuid is distinct from expected_version_id
+          or (write->'before_first' = 'true'::jsonb and (rechecked_json->>'effective_start')::date <= effective_start)
           or (rechecked_json->>'tombstones_record')::boolean
         then
           perform kernel_apply_fail('version_conflict', 'This record has changed. Reload and try again.');
@@ -4262,6 +4336,11 @@ begin
             ) written where written.field_id<>'__lookup_lifecycle') end)));
     end if;
   end loop;
+  -- Apply the batch rule after individual checks so a stale version still
+  -- reports its ordinary conflict. Failure rolls back the entire batch.
+  if policy_declared and not installer_seed and not kernel_apply_consistent_versions(original_writes) then
+    perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes', 'inconsistent_version_guards', 'For a version-checked record, supply the reviewed version and a YYYY-MM-DD date for every update.');
+  end if;
   if request_mode='draft' then
     update change_set set written_fields=draft_written
     where change_set.id=apply_runtime.change_set_id and change_set.app_id=apply_runtime.app_id

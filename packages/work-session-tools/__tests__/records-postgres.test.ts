@@ -1,11 +1,20 @@
 // @vitest-environment node
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { createDataClient, type DataContext } from "@autograph/generated-app-runtime/data";
+import {
+  createDataClient,
+  getDraftCorrectionConflicts,
+  type DataContext,
+} from "@autograph/generated-app-runtime/data";
 import { createPostgresDataContext } from "@autograph/generated-app-runtime/postgres";
 import { mapImportCsv } from "../import/csv";
 import { previewMappedImport } from "../import/server";
-import { applyRecordImport, prepareRecordImport, type RecordImportRow } from "../records";
+import {
+  applyRecordImport,
+  prepareRecordImport,
+  previewComparedImport,
+  type RecordImportRow,
+} from "../records";
 import {
   agent,
   human,
@@ -1051,4 +1060,572 @@ test("a sparse import never requests a restricted field on rows that omit it", a
       previewRows: [{ changedFields: ["score"] }, { changedFields: [] }],
     },
   });
+}, 60_000);
+
+test("historical import backfills from an explicit ID and preserves later versions", async () => {
+  const context = human(app);
+  const data = createDataClient(app.definition, context);
+  const initial = {
+    model: "item",
+    asOf: "2025-01-01",
+    requestId: randomUUID(),
+    rows: [{ values: { owner: "Alice", score: "120" } }],
+  };
+  await applyRecordImport(app.definition, context, initial);
+  const id = prepareRecordImport(app.definition, initial).writes[0]!.new_record_id!;
+  const mapping = {
+    model: "item",
+    columns: { Owner: "owner", Score: "score" },
+    recordIdColumn: "ID",
+    effectiveStartColumn: "Date",
+    history: true,
+  };
+  const rows = [
+    { ID: id, Date: "2024-01-01", Score: "90" },
+    { ID: id, Date: "2022-01-01", Owner: "Alice", Score: "90" },
+    { ID: id, Date: "2023-01-01", Score: "100" },
+    { ID: id, Date: "2023-06-01", Score: "100" },
+  ];
+  const result = await previewMappedImport(app.definition, context, {
+    asOf: initial.asOf,
+    mapping,
+    rows,
+    mode: "draft",
+  });
+  if (!result.ok) throw new Error("unexpected mapping error");
+  const { preview } = result;
+  expect(preview.writeRowNumbers).toEqual([2, 3, 1]);
+  expect(preview.previewRows).toMatchObject([
+    { previousValues: { score: "100" }, effectiveEnd: "2024-12-31" },
+    { effectiveEnd: "2022-12-31" },
+    { previousValues: { score: "90" }, effectiveEnd: "2023-12-31" },
+    { changedFields: [] },
+  ]);
+  const save = () =>
+    applyRecordImport(app.definition, context, preview.input, {
+      mode: "draft",
+      schemaRevisionId: preview.schemaRevisionId,
+    });
+  const receipt = await save();
+  expect((await save()).changeSetId).toEqual(receipt.changeSetId);
+  const diff = await data.drafts.diff(receipt.changeSetId);
+  expect(diff.records).toHaveLength(3);
+  // A competing changelog spans dates before and after the new opening.
+  const other = await previewMappedImport(app.definition, context, {
+    asOf: initial.asOf,
+    mapping,
+    mode: "draft",
+    rows: [
+      { ID: id, Date: "2021-01-01", Owner: "Alice", Score: "75" },
+      { ID: id, Date: "2023-06-01", Score: "105" },
+    ],
+  });
+  if (!other.ok) throw new Error("unexpected mapping error");
+  const competing = await applyRecordImport(app.definition, context, other.preview.input, {
+    mode: "draft",
+  });
+  await data.drafts.approve(receipt.changeSetId);
+  const conflict = await data.drafts.approve(competing.changeSetId).catch((e: unknown) => e);
+  expect(conflict).toMatchObject({ envelope: { code: "stale_draft" } });
+  const replacement = await data.drafts.replace(competing.changeSetId, {
+    idempotencyKey: randomUUID(),
+    corrections: [],
+    resolutions: getDraftCorrectionConflicts(conflict).map((c) => ({
+      ...c,
+      choice: "keep" as const,
+    })),
+  });
+  await data.drafts.approve(replacement.id);
+  for (const [asOf, score] of [
+    ["2021-02-01", "75"],
+    ["2022-02-01", "90"],
+    ["2023-02-01", "100"],
+    ["2023-07-01", "105"],
+    ["2024-02-01", "90"],
+    ["2025-02-01", "120"],
+  ] as const) {
+    expect(
+      await data.item!.list({
+        asOf,
+        select: ["id", "score"],
+        where: [{ field: "id", op: "in", value: [id] }],
+      }),
+    ).toMatchObject([{ score }]);
+  }
+});
+
+test("historical import of a new stable key and successive edits uses one ordered timeline", async () => {
+  const ctx = human(app);
+  const data = createDataClient(app.definition, ctx);
+  const Code = randomUUID();
+  const mapping = {
+    model: "item",
+    columns: { Code: "code", Owner: "owner", Score: "score" },
+    matchBy: "code",
+    effectiveStartColumn: "Date",
+    history: true,
+  };
+  const rows = [
+    { Code, Date: "2023-01-01", Score: "20" },
+    { Code, Date: "2022-01-01", Owner: "A", Score: "10" },
+  ];
+  const preview = (items: typeof rows, history = true) =>
+    previewMappedImport(app.definition, ctx, {
+      asOf: "2026-01-01",
+      mode: "draft",
+      mapping: { ...mapping, history },
+      rows: items,
+    });
+  await expect(preview(rows, false)).rejects.toThrow(/duplicate/);
+  await expect(preview([rows[0]!, rows[0]!])).rejects.toThrow(/duplicate date/);
+  const result = await preview(rows);
+  if (!result.ok) throw new Error("unexpected mapping error");
+  expect(result.preview.writeRowNumbers).toEqual([2, 1]);
+  expect(result.preview.previewRows[0]).toMatchObject({
+    continuation: true,
+    previousValues: { score: "10" },
+  });
+  const save = () =>
+    applyRecordImport(app.definition, ctx, result.preview.input, { mode: "draft" });
+  const receipt = await save();
+  expect((await save()).changeSetId).toBe(receipt.changeSetId);
+  await data.drafts.approve(receipt.changeSetId);
+  expect(await preview(rows)).toMatchObject({ ok: true, preview: { count: 0 } });
+  await expect(preview([{ ...rows[1]!, Date: "2021-01-01" }, rows[0]!])).rejects.toThrow(
+    /different or missing/,
+  );
+  const edits = await preview([
+    { Code, Date: "2024-03-01", Score: "20" },
+    { Code, Date: "2024-01-01", Score: "35" },
+  ]);
+  if (!edits.ok) throw new Error("unexpected mapping error");
+  expect(edits.preview.previewRows[0]).toMatchObject({ previousValues: { score: "35" } });
+  const id = edits.preview.input.rows[0]!.recordId!;
+  const draft = await applyRecordImport(app.definition, ctx, edits.preview.input, {
+    mode: "draft",
+  });
+  await data.drafts.approve(draft.changeSetId);
+  for (const [asOf, score] of [
+    ["2022-02-01", "10"],
+    ["2023-02-01", "20"],
+    ["2024-02-01", "35"],
+    ["2024-03-01", "20"],
+  ] as const) {
+    expect(
+      await data.item!.list({
+        asOf,
+        select: ["score"],
+        where: [{ field: "id", op: "in", value: [id] }],
+      }),
+    ).toMatchObject([{ score }]);
+  }
+  const restore = await previewComparedImport(
+    app.definition,
+    ctx,
+    {
+      model: "item",
+      asOf: "2024-06-01",
+      requestId: randomUUID(),
+      history: true,
+      rows: [
+        { recordId: id, effectiveStart: "2024-04-01", values: { score: null } },
+        { recordId: id, effectiveStart: "2024-05-01", values: { score: "20" } },
+      ],
+    },
+    {},
+  );
+  expect(restore.writeRowNumbers).toEqual([1, 2]);
+  expect(restore.previewRows[1]!.previousValues).toEqual({});
+  // A comparison must see every date. A frozen guard is for Save or retry.
+  await expect(
+    previewComparedImport(
+      app.definition,
+      ctx,
+      {
+        ...restore.input,
+        rows: [
+          restore.input.rows[0]!,
+          { recordId: id, effectiveStart: "2024-05-01", values: { score: "20" } },
+        ],
+      },
+      {},
+    ),
+  ).rejects.toThrow(/unversioned source rows/);
+  await applyRecordImport(app.definition, ctx, restore.input, {
+    schemaRevisionId: restore.schemaRevisionId,
+  });
+  expect(
+    await data.item!.list({
+      asOf: "2024-06-01",
+      select: ["score"],
+      where: [{ field: "id", op: "in", value: [id] }],
+    }),
+  ).toMatchObject([{ score: "20" }]);
+});
+
+test("historical import reviewers need access to both the existing and proposed owner", async () => {
+  const target = await install(
+    "backfill-review",
+    `
+    authorization: {
+      roles: [{id:"editor",label:"Editor"},{id:"own",label:"Own"},{id:"updater",label:"Updater"},{id:"limited",label:"Limited"}]
+      grants: [
+        {role:"editor",model:"item",operations:["read","create","update","history"],read_fields:["$id","$version","owner","score"],write_fields:["owner","score"],record:{kind:"all"}},
+        {role:"own",model:"item",operations:["read","create","update","history"],read_fields:["$id","$version","owner","score"],write_fields:["owner","score"],record:{kind:"actor_equals_field",field:"owner"}},
+        {role:"limited",model:"item",operations:["read","history","update"],read_fields:["$id","$version","owner","score"],write_fields:["owner"],record:{kind:"all"}},
+        {role:"limited",model:"item",operations:["update"],write_fields:["score"],record:{kind:"actor_equals_field",field:"owner"}},
+        {role:"updater",model:"item",operations:["read","update","history"],read_fields:["$id","$version","owner","score"],write_fields:["owner","score"],record:{kind:"all"}},
+      ]
+    }`,
+  );
+  async function reviewer(actorId: string, role: string, active = true) {
+    const binding = await target.owner.query(
+      "select kernel_bind_actor_membership($1::jsonb) result",
+      [
+        JSON.stringify({
+          principal_name: target.runtimeRole,
+          app_id: target.app,
+          customer_id: "tenant",
+          actor_id: actorId,
+          actor_kind: "human",
+          role,
+          active,
+          fence_generation: active ? 1 : 2,
+        }),
+      ],
+    );
+    expect(binding.rows[0].result.ok).toBe(true);
+    return createPostgresDataContext({
+      pool: target.runtime,
+      appId: target.app,
+      customerId: "tenant",
+      actorId,
+      actorBinding: { role, fenceGeneration: 1 },
+      sourceKind: "user",
+      authorize: async () => {},
+      verifyRelease: () => {},
+    });
+  }
+  const ctx = human(target);
+  const initial = {
+    model: "item",
+    asOf: "2025-01-01",
+    requestId: randomUUID(),
+    rows: [{ values: { owner: "Alice", score: "120" } }],
+  };
+  await applyRecordImport(target.definition, ctx, initial);
+  const id = prepareRecordImport(target.definition, initial).writes[0]!.new_record_id!;
+  const earlier = await applyRecordImport(
+    target.definition,
+    ctx,
+    {
+      model: "item",
+      asOf: "2022-01-01",
+      requestId: randomUUID(),
+      rows: [{ recordId: id, values: { owner: "Bob", score: "90" } }],
+    },
+    { mode: "draft", preview: true },
+  );
+  // Both opening rows and later updates require an unambiguous stored date.
+  const later = await applyRecordImport(
+    target.definition,
+    ctx,
+    { ...initial, requestId: randomUUID(), rows: [{ recordId: id, values: { score: "130" } }] },
+    { mode: "draft", preview: true },
+  );
+  for (const [preview, date] of [
+    [earlier, "today"],
+    [later, "2025-1-1"],
+  ] as const) {
+    const write = prepareRecordImport(target.definition, preview.input).writes[0]!;
+    expect(write.expected_version_id).toBeTruthy();
+    await expect(
+      ctx.transaction((db) =>
+        db.call("kernel_validate_change_set_dry_run", {
+          schema_revision_id: preview.schemaRevisionId,
+          actor_id: db.actorId,
+          source_kind: db.sourceKind,
+          mode: "draft",
+          idempotency_key: randomUUID(),
+          writes: [{ ...write, effective_start: date }],
+        }),
+      ),
+    ).rejects.toMatchObject({ envelope: { code: "contract_validation_failed" } });
+  }
+  // Simulate a pending draft saved before the YYYY-MM-DD requirement.
+  const legacy = await applyRecordImport(target.definition, ctx, later.input, { mode: "draft" });
+  const legacyClient = createDataClient(target.definition, ctx);
+  expect((await legacyClient.drafts.diff(legacy.changeSetId)).records).toHaveLength(1);
+  await target.owner.query(
+    `update change_set set request_fingerprint =
+       jsonb_set(request_fingerprint::jsonb, '{writes,0,effective_start}', '"2025-1-1"')::text
+     where id = $1`,
+    [legacy.changeSetId],
+  );
+  await expect(legacyClient.drafts.approve(legacy.changeSetId)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
+  // The version requirement is per record, across all dates, including on retry.
+  const opening = prepareRecordImport(target.definition, earlier.input).writes[0]!;
+  const update = prepareRecordImport(target.definition, later.input).writes[0]!;
+  const requestId = randomUUID();
+  const submit = (mode: "draft" | "mainline") =>
+    ctx.transaction((db) =>
+      db.call("kernel_apply_change_set", {
+        schema_revision_id: earlier.schemaRevisionId,
+        actor_id: db.actorId,
+        source_kind: db.sourceKind,
+        mode,
+        idempotency_key: requestId,
+        writes: [opening, { ...update, expected_version_id: undefined }],
+      }),
+    );
+  for (const mode of ["mainline", "draft", "draft"] as const)
+    await expect(submit(mode)).rejects.toMatchObject({
+      envelope: {
+        code: "contract_validation_failed",
+        details: [{ code: "inconsistent_version_guards" }],
+      },
+    });
+  const prior = await applyRecordImport(
+    target.definition,
+    ctx,
+    {
+      ...initial,
+      history: true,
+      requestId: randomUUID(),
+      rows: [
+        { ...earlier.input.rows[0]!, effectiveStart: "2022-01-01" },
+        { ...later.input.rows[0]!, effectiveStart: "2025-01-01" },
+      ],
+    },
+    { mode: "draft" },
+  );
+  // The same consistency rule applies to an incomplete older draft.
+  await target.owner.query(
+    `update change_set set request_fingerprint =
+       (request_fingerprint::jsonb #- '{writes,1,expected_version_id}')::text where id = $1`,
+    [prior.changeSetId],
+  );
+  await expect(legacyClient.drafts.approve(prior.changeSetId)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
+  // A proposed ownership change must not grant permission for the next row.
+  for (const [owner, firstDate, secondDate] of [
+    ["Casey", "2020-01-01", "2021-01-01"],
+    ["Dana", "2026-01-01", "2027-01-01"],
+  ] as const) {
+    const limited = await reviewer(owner, "limited");
+    const base = {
+      ...earlier.input.rows[0]!,
+      beforeFirst: firstDate < initial.asOf ? true : undefined,
+    };
+    const history = {
+      ...earlier.input,
+      requestId: randomUUID(),
+      history: true,
+      rows: [
+        { ...base, effectiveStart: firstDate, values: { owner } },
+        { ...base, effectiveStart: secondDate, values: { score: "60" } },
+      ],
+    };
+    const saveHistory = (mode: "draft" | "mainline", requestId: string) =>
+      applyRecordImport(target.definition, limited, { ...history, requestId }, { mode });
+    await reviewer(owner, "editor");
+    const draft = await saveHistory("draft", history.requestId);
+    await reviewer(owner, "editor", false);
+    for (const attempt of [
+      () => createDataClient(target.definition, limited).drafts.approve(draft.changeSetId),
+      () => saveHistory("draft", history.requestId),
+      () => saveHistory("draft", randomUUID()),
+      () => saveHistory("mainline", randomUUID()),
+    ])
+      await expect(attempt()).rejects.toMatchObject({ envelope: { code: "authorization_denied" } });
+  }
+  const { changeSetId } = await applyRecordImport(target.definition, ctx, earlier.input, {
+    mode: "draft",
+  });
+  const alice = await reviewer("Alice", "own");
+  const own = {
+    ...earlier.input,
+    requestId: randomUUID(),
+    rows: earlier.input.rows.map((row) => ({ ...row, values: { ...row.values, owner: "Alice" } })),
+  };
+  const saveOwn = () => applyRecordImport(target.definition, alice, own, { mode: "draft" });
+  const saved = await saveOwn();
+  expect((await saveOwn()).changeSetId).toBe(saved.changeSetId);
+  const bob = createDataClient(target.definition, await reviewer("Bob", "own"));
+  await expect(bob.drafts.diff(changeSetId)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
+  await expect(bob.drafts.approve(changeSetId)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
+  // Even a new, readable predecessor must not expose the original guarded proposal.
+  const stale = await applyRecordImport(
+    target.definition,
+    ctx,
+    {
+      ...earlier.input,
+      requestId: randomUUID(),
+      asOf: "2023-01-01",
+    },
+    { mode: "draft" },
+  );
+  const updater = createDataClient(target.definition, await reviewer("Chris", "updater"));
+  await updater.drafts.approve(changeSetId);
+  // Receipt replay checks the original images even when a later publication
+  // is no longer readable by the person who saved this pending draft.
+  expect((await saveOwn()).changeSetId).toBe(saved.changeSetId);
+  await expect(bob.drafts.diff(stale.changeSetId)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
+  await expect(bob.drafts.diff(changeSetId)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
+}, 60_000);
+
+test("historical import respects policy and never overwrites a concurrent opening", async () => {
+  const target = await install("history-policy", true);
+  const ctx = human(target);
+  const initial = {
+    model: "item",
+    asOf: "2025-01-01",
+    requestId: randomUUID(),
+    rows: [{ values: { owner: "Alice", score: "120" } }],
+  };
+  await applyRecordImport(target.definition, ctx, initial);
+  const id = prepareRecordImport(target.definition, initial).writes[0]!.new_record_id!;
+  const prepare = (score: string, owner?: string) =>
+    previewMappedImport(target.definition, ctx, {
+      asOf: "2025-01-01",
+      mapping: {
+        model: "item",
+        columns: { Owner: "owner", Score: "score" },
+        recordIdColumn: "ID",
+        effectiveStartColumn: "Date",
+      },
+      rows: [{ ID: id, Date: "2022-01-01", Score: score, Owner: owner ?? "" }],
+    });
+  await expect(prepare("80")).rejects.toThrow(/required/);
+  const stale = await prepare("80", "A");
+  const fresh = await prepare("90", "A");
+  if (!stale.ok || !fresh.ok) throw new Error("unexpected mapping error");
+  expect(stale.preview.previewRows[0]).toMatchObject({
+    beforeFirst: true,
+    previousValues: {},
+    effectiveEnd: "2024-12-31",
+  });
+  await applyRecordImport(target.definition, ctx, fresh.preview.input);
+  await expect(
+    applyRecordImport(target.definition, ctx, stale.preview.input),
+  ).rejects.toMatchObject({ envelope: { code: "version_conflict" } });
+  expect(await prepare("90", "A")).toMatchObject({ ok: true, preview: { count: 0 } });
+}, 60_000);
+
+test("historical import shows the current end and preserves a newly inserted later version", async () => {
+  const context = human(app);
+  const data = createDataClient(app.definition, context);
+  const base = {
+    model: "item",
+    asOf: "2021-01-01",
+    requestId: randomUUID(),
+    rows: [{ values: { owner: "A", score: "70" } }],
+  };
+  await applyRecordImport(app.definition, context, base);
+  const id = prepareRecordImport(app.definition, base).writes[0]!.new_record_id!;
+  const preview = async (Date: string, Score: string, repeat?: string) => {
+    const r = await previewMappedImport(app.definition, context, {
+      asOf: base.asOf,
+      mode: "draft",
+      mapping: {
+        model: "item",
+        columns: { Score: "score" },
+        recordIdColumn: "ID",
+        effectiveStartColumn: "Date",
+        history: !!repeat,
+      },
+      rows: [{ ID: id, Date, Score }, ...(repeat ? [{ ID: id, Date: repeat, Score }] : [])],
+    });
+    if (!r.ok) throw new Error("unexpected mapping error");
+    return r.preview;
+  };
+  const save = async (p: Awaited<ReturnType<typeof preview>>) =>
+    (await applyRecordImport(app.definition, context, p.input, { mode: "draft" })).changeSetId;
+  await data.drafts.approve(await save(await preview("2025-01-01", "120")));
+  const p = await preview("2022-01-01", "90", "2024-01-01");
+  // Unchanged source rows reserve no date. A later publication still wins.
+  expect(p.writeRowNumbers).toEqual([1]);
+  expect(p.previewRows[1]?.changedFields).toEqual([]);
+  expect(p.previewRows[0]).toMatchObject({
+    effectiveEnd: "2024-12-31",
+    previousValues: { score: "70" },
+  });
+  await data.drafts.approve(await save(await preview("2023-01-01", "100")));
+  await data.drafts.approve(await save(p));
+  expect(
+    await data.item!.list({
+      asOf: "2024-01-01",
+      select: ["score"],
+      where: [{ field: "id", op: "in", value: [id] }],
+    }),
+  ).toMatchObject([{ score: "100" }]);
+  const stale = await save(await preview("2022-01-01", "80"));
+  await data.drafts.approve(await save(await preview("2022-01-01", "95")));
+  await expect(data.drafts.approve(stale)).rejects.toMatchObject({
+    envelope: { code: "stale_draft" },
+  });
+});
+
+test("historical import reports the later version conflict without requiring future relationships", async () => {
+  const target = await install(
+    "backfill-revert",
+    `
+    authorization: {
+      roles: [{id:"editor", label:"Editor"}]
+      grants: [
+        {role:"editor", model:"item", operations:["read","create","update","history","delete"], read_fields:["$id","$version","owner"], write_fields:["owner"], record:{kind:"all"}},
+        {role:"editor", model:"entry", operations:["read","create","update","history","delete"], read_fields:["$id","$version","label","item"], write_fields:["label","item"], record:{kind:"all"}},
+      ]
+    }`,
+    `{id:"entry",label:"Entry",kind:"entity",fields:[
+      {id:"label",label:"Label",type:"text",required:true},
+      {id:"item",label:"Item",type:"relation",target_model:"item"},
+    ]}`,
+  );
+  const ctx = human(target);
+  async function seed(model: string, values: Record<string, string>) {
+    const input = { model, asOf: "2025-01-01", requestId: randomUUID(), rows: [{ values }] };
+    await applyRecordImport(target.definition, ctx, input);
+    return prepareRecordImport(target.definition, input).writes[0]!.new_record_id!;
+  }
+  const item = await seed("item", { owner: "Alice" });
+  const recordId = await seed("entry", { label: "Later", item });
+  const preview = await applyRecordImport(
+    target.definition,
+    ctx,
+    {
+      model: "entry",
+      asOf: "2022-01-01",
+      requestId: randomUUID(),
+      rows: [{ recordId, values: { label: "Earlier" } }],
+    },
+    { preview: true },
+  );
+  const saved = await applyRecordImport(target.definition, ctx, preview.input);
+  const data = createDataClient(target.definition, ctx);
+  // Revert still refuses to cross a later version. It should not treat the
+  // opening version's future relationship as a value to restore in 2022.
+  await expect(
+    data.drafts.revert(saved.changeSetId, {
+      idempotencyKey: randomUUID(),
+      notes: "Undo backfill",
+    }),
+  ).rejects.toMatchObject({ envelope: { code: "revert_conflict" } });
+  expect(await data.entry!.list({ asOf: "2023-01-01", select: ["label"] })).toMatchObject([
+    { label: "Earlier" },
+  ]);
+  expect(await data.entry!.list({ asOf: "2025-01-01", select: ["label"] })).toMatchObject([
+    { label: "Later" },
+  ]);
 }, 60_000);

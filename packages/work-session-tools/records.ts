@@ -46,8 +46,12 @@ export type RecordImportRow = {
   /** An explicit effective date (YYYY-MM-DD). An omitted date uses the import's asOf. */
   effectiveStart?: string;
   recordId?: string;
-  /** Required when saving an update. Preview fills this from the effective-date version. */
+  /** Reviewed version at the effective date, or the first published version for a backfill. */
   ifVersion?: string;
+  /** Preview pinned the first published version because this row predates it. */
+  beforeFirst?: boolean;
+  /** Preview groups new history rows under one request-scoped identity. */
+  newRecordGroup?: string;
 };
 
 export type RecordImport = {
@@ -55,6 +59,8 @@ export type RecordImport = {
   asOf: string;
   requestId: string;
   rows: RecordImportRow[];
+  /** Explicit changelog. Multiple dates must identify the same subject unambiguously. */
+  history?: boolean;
   /** Optional `is_unique: true` field on `model` used to match existing records for upsert. */
   matchBy?: string;
 };
@@ -114,6 +120,28 @@ function assertRecordImportByteLimit(payload: RecordImport) {
 
 const duplicateRecordHint = "Import multiple changes to one record in separate batches.";
 
+/** Check identity even when a held row has no usable values yet. */
+export function registerImportId(
+  seen: Set<string>,
+  id: string,
+  index: number,
+  historyDate?: string,
+) {
+  if (typeof id !== "string" || !uuidPattern.test(id))
+    throw new WorkSessionToolInputError(`Row ${index + 1}: invalid recordId.`);
+  const lower = id.toLowerCase();
+  const identity = historyDate ? lower + "/" + historyDate : lower;
+  if (seen.has(identity)) {
+    if (historyDate)
+      throw new ImportRowError(index + 1, "duplicate date for this record in the changelog.");
+    throw new WorkSessionToolInputError(
+      `Row ${index + 1}: duplicate recordId in this import. ${duplicateRecordHint}`,
+    );
+  }
+  seen.add(identity);
+  return lower;
+}
+
 /** Prepare ordinary kernel writes; neither this helper nor an MCP proposal grants write authority. */
 export function prepareRecordImport(definition: DataDefinition, input: RecordImport) {
   if (
@@ -144,6 +172,15 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         `Field ${String(matchField.label ?? matchField.name)} is not an editable is_unique field and cannot be used for import matching.`,
       );
   }
+  if (input.history !== undefined && typeof input.history !== "boolean")
+    throw new WorkSessionToolInputError("Invalid history option.");
+  if (
+    input.history &&
+    (model.temporal === "timeless" || (matchField && matchField.type !== "text"))
+  )
+    throw new WorkSessionToolInputError(
+      "Use Arrusted record IDs or a unique text key on a dated model for history.",
+    );
   const seenMatchValues = new Set<string>();
   const seenRecordIds = new Set<string>();
   const normalizedRows: RecordImportRow[] = [];
@@ -159,18 +196,31 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
       if (row.effectiveStart !== undefined && !isValidIsoDate(row.effectiveStart))
         throw new ImportRowError(index + 1, "enter an effective date in YYYY-MM-DD format.");
       const effectiveStart = row.effectiveStart ?? input.asOf;
-      let resolvedRecordId: string | undefined;
-      if (row.recordId !== undefined) {
-        if (typeof row.recordId !== "string" || !uuidPattern.test(row.recordId))
-          throw new WorkSessionToolInputError(`Row ${index + 1}: invalid recordId.`);
-        const lower = row.recordId.toLowerCase();
-        if (seenRecordIds.has(lower))
-          throw new WorkSessionToolInputError(
-            `Row ${index + 1}: duplicate recordId in this import. ${duplicateRecordHint}`,
-          );
-        seenRecordIds.add(lower);
-        resolvedRecordId = lower;
-      }
+      if (
+        row.newRecordGroup !== undefined &&
+        (!input.history ||
+          matchField ||
+          row.recordId ||
+          typeof row.newRecordGroup !== "string" ||
+          !row.newRecordGroup)
+      )
+        throw new ImportRowError(index + 1, "invalid new history group.");
+      if (
+        input.history &&
+        ((!row.recordId && !row.newRecordGroup && !matchField) || !row.effectiveStart)
+      )
+        throw new ImportRowError(index + 1, "history needs a stable key and a date on every row.");
+      if (row.beforeFirst !== undefined && (row.beforeFirst !== true || !row.ifVersion))
+        throw new ImportRowError(index + 1, "preview the earlier version again.");
+      const resolvedRecordId =
+        row.recordId === undefined
+          ? undefined
+          : registerImportId(
+              seenRecordIds,
+              row.recordId,
+              index,
+              input.history ? effectiveStart : undefined,
+            );
       if (
         row.ifVersion !== undefined &&
         (!resolvedRecordId || typeof row.ifVersion !== "string" || !uuidPattern.test(row.ifVersion))
@@ -184,6 +234,8 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
       const normalized: RecordImportRow = {
         values: {},
         ...(row.effectiveStart === undefined ? {} : { effectiveStart }),
+        ...(row.newRecordGroup ? { newRecordGroup: row.newRecordGroup } : {}),
+        ...(row.beforeFirst ? { beforeFirst: true } : {}),
         ...(row.ifVersion === undefined ? {} : { ifVersion: row.ifVersion.toLowerCase() }),
         ...(resolvedRecordId === undefined ? {} : { recordId: resolvedRecordId }),
       };
@@ -235,18 +287,31 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         if (Object.hasOwn(values, matchField.id)) {
           const filterVal = matchFilterValue(matchField, values[matchField.id]);
           const key = batchMatchKey(matchField.type, filterVal) ?? JSON.stringify(filterVal);
-          if (seenMatchValues.has(key))
+          const identity = input.history ? JSON.stringify([key, effectiveStart]) : key;
+
+          if (seenMatchValues.has(identity) && input.history)
+            throw new ImportRowError(index + 1, "duplicate date for this key in the changelog.");
+          if (seenMatchValues.has(identity))
             throw new ImportRowError(
               index + 1,
               `duplicate ${String(matchField.label ?? matchField.name)} value in this file. ${duplicateRecordHint}`,
             );
-          seenMatchValues.add(key);
+          seenMatchValues.add(identity);
         }
-      } else if (resolvedRecordId === undefined) {
+      } else if (resolvedRecordId === undefined && !input.history) {
         assertRequiredFieldsForCreate(model, values, index + 1);
       }
       const bytes = createHash("sha256")
-        .update(JSON.stringify([input.requestId, model.id, index]))
+        .update(
+          JSON.stringify([
+            input.requestId,
+            model.id,
+            normalized.newRecordGroup ??
+              (input.history && matchField && !resolvedRecordId
+                ? String(matchFilterValue(matchField, values[matchField.id]))
+                : index),
+          ]),
+        )
         .digest();
       bytes[6] = (bytes[6]! & 0x0f) | 0x40;
       bytes[8] = (bytes[8]! & 0x3f) | 0x80;
@@ -263,12 +328,13 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
     }),
   };
   const writes = buildWorkspaceWrites(draft).map((write, index) => {
-    const { recordId, ifVersion } = normalizedRows[index]!;
+    const { recordId, ifVersion, beforeFirst } = normalizedRows[index]!;
     if (recordId === undefined) return write;
     const { new_record_id: _id, ...rest } = write;
     return {
       ...rest,
       record_key: { type: "record_id" as const, value: recordId },
+      ...(beforeFirst ? { before_first: true } : {}),
       ...(ifVersion === undefined ? {} : { expected_version_id: ifVersion }),
     };
   });
@@ -288,6 +354,7 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
 type ImportBaseline = {
   record_id: string;
   version_id?: string;
+  effective_end?: string | null;
   values?: Record<string, FieldValue>;
   many_relations?: Record<string, string[]>;
 };
@@ -296,6 +363,10 @@ export type ComparedImportRow = RecordImportRow & {
   /** Empty only when every supplied value matched its readable baseline. */
   changedFields?: string[];
   previousValues?: Record<string, unknown>;
+  /** Inclusive date as of preview. A subsequent publication can shorten the period. */
+  effectiveEnd?: string;
+  /** Later change to a subject first created in this same changelog. */
+  continuation?: boolean;
 };
 
 // Only suppress a write for a verified equivalent value. Leave unusual inputs
@@ -358,18 +429,27 @@ function sameCell(before: FieldValue | undefined, after: FieldValue | undefined)
   return isDeepStrictEqual(before, after);
 }
 
+function dayBefore(date: string) {
+  const d = new Date(date + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
 function compareImportRow(
   row: RecordImportRow,
   write: RowVersionWrite,
   baseline: ImportBaseline,
+  previous = new Map<string, FieldValue | undefined>(),
 ): ComparedImportRow {
   const previousValues: Record<string, unknown> = Object.create(null);
   const changedFields: string[] = [];
   for (const field of Object.keys(row.values)) {
     const links = baseline.many_relations?.[field];
-    const before: FieldValue | undefined = Array.isArray(links)
-      ? { type: "relation_list", value: links.map((value) => ({ type: "record_id", value })) }
-      : baseline.values?.[field];
+    const before: FieldValue | undefined = previous.has(field)
+      ? previous.get(field)
+      : Array.isArray(links)
+        ? { type: "relation_list", value: links.map((value) => ({ type: "record_id", value })) }
+        : baseline.values?.[field];
     const after = write.values?.[field];
     if (sameCell(before, after)) continue;
     changedFields.push(field);
@@ -451,6 +531,11 @@ async function runRecordImport(
     writes: preparedWrites,
     input: preparedInput,
   } = prepareRecordImport(definition, input);
+  // Compare the original source in full. Frozen versions belong to Save and retry.
+  if (options.compareChanges && input.history && preparedInput.rows.some((row) => row.ifVersion))
+    throw new WorkSessionToolInputError(
+      "Compare changelogs from unversioned source rows. Use the frozen preview for Save or retry.",
+    );
   const needsMatchLookup =
     matchField !== undefined && preparedInput.rows.some((row) => row.recordId === undefined);
   if (needsMatchLookup && !options.preview) {
@@ -510,6 +595,7 @@ async function runRecordImport(
         );
       }
       const resolved = [];
+      const historyTargets = new Map<string, string | undefined>();
       for (let index = 0; index < preparedWrites.length; index++) {
         const write = preparedWrites[index]!;
         if (resolvedRows[index]!.recordId !== undefined) {
@@ -529,6 +615,16 @@ async function runRecordImport(
             `multiple records match ${String(matchField.label ?? matchField.name)}.`,
           );
         const [recordId] = matches;
+        const group = input.history ? String(filterVal) : undefined;
+        if (group !== undefined) resolvedRows[index]!.newRecordGroup = group;
+        if (group !== undefined) {
+          if (historyTargets.has(group) && historyTargets.get(group) !== recordId)
+            throw new ImportRowError(
+              index + 1,
+              "this key refers to different or missing records across dates. Supply Arrusted record IDs.",
+            );
+          historyTargets.set(group, recordId);
+        }
         if (recordId !== undefined) {
           if (recordId === write.new_record_id) {
             // Exact idempotent retry of a create write: preserve new_record_id so the kernel fingerprint matches.
@@ -536,13 +632,14 @@ async function runRecordImport(
           } else {
             const { new_record_id: _id, ...rest } = write;
             resolvedRows[index] = { ...resolvedRows[index]!, recordId };
+            delete resolvedRows[index]!.newRecordGroup;
             resolved.push({
               ...rest,
               record_key: { type: "record_id" as const, value: recordId },
             });
           }
         } else {
-          assertRequiredFieldsForCreate(model, write.values ?? {}, index + 1);
+          if (!input.history) assertRequiredFieldsForCreate(model, write.values ?? {}, index + 1);
           resolved.push(write);
         }
       }
@@ -557,7 +654,8 @@ async function runRecordImport(
       // A matched create retry retains new_record_id for its original receipt.
       const id = (key?.type === "record_id" ? key.value : write.new_record_id)?.toLowerCase();
       if (!id) continue;
-      if (seenResolvedIds.has(id)) {
+      const identity = input.history ? id + "/" + write.effective_start : id;
+      if (seenResolvedIds.has(identity)) {
         throw new ImportRowError(
           index + 1,
           `duplicate ${
@@ -565,12 +663,16 @@ async function runRecordImport(
           } in this file. ${duplicateRecordHint}`,
         );
       }
-      seenResolvedIds.add(id);
+      seenResolvedIds.add(identity);
     }
     // Match first. A narrower $version grant must not hide an update and
     // turn it into a create. Read the key with its version so a rename during
     // preview cannot pair an old key with a new version.
     const previewRows: ComparedImportRow[] = [...resolvedRows];
+    const baselines = new Map<number, ImportBaseline>();
+    const order = writes.map((_, i) => i);
+    if (input.history)
+      order.sort((a, b) => writes[a]!.effective_start.localeCompare(writes[b]!.effective_start));
     if (options.preview) {
       const compare = options.compareChanges === true;
       const projection = (index: number) =>
@@ -578,8 +680,67 @@ async function runRecordImport(
       function retainBaseline(index: number, row: ImportBaseline) {
         resolvedRows[index]!.ifVersion = row.version_id!;
         writes[index]!.expected_version_id = row.version_id!;
-        if (compare)
-          previewRows[index] = compareImportRow(resolvedRows[index]!, writes[index]!, row);
+        baselines.set(index, row);
+      }
+      // A later matching name says nothing about earlier ownership. Only a supplied
+      // ID may use this path. The kernel locks and verifies the first version again.
+      const firstVersions = new Map<string, { date: string; version: string }>();
+      const unavailable = (index: number) =>
+        new ImportVersionUnavailable(
+          `Row ${index + 1}: cannot read the record version on this date. Check access and preview again.`,
+        );
+      async function backfill(id: string, index: number, date: string) {
+        if (!preparedInput.rows[index]!.recordId || model.temporal === "timeless")
+          throw unavailable(index);
+        let first = firstVersions.get(id);
+        if (!first) {
+          await context.authorize(`${model.id}.history`);
+          const entries = (await db.call("kernel_field_history", {
+            model_id: model.id,
+            record_id: id,
+            stages: ["mainline"],
+            limit: 100,
+          })) as { effective_start: string }[];
+          const start = entries[0]?.effective_start;
+          if (!start || date >= start) throw unavailable(index);
+          const [visible] = (await db.call("kernel_data_query", {
+            ...queryAt(start),
+            where: [{ field: "$id", op: "in", value: [id] }],
+            select: ["$id", "$version"],
+            limit: 1,
+          })) as ImportBaseline[];
+          if (!visible?.version_id || visible.record_id !== id) throw unavailable(index);
+          first = { date: start, version: visible.version_id };
+          firstVersions.set(id, first);
+        }
+        if (date >= first.date) throw unavailable(index);
+        resolvedRows[index]!.beforeFirst = true;
+        writes[index]!.before_first = true;
+        retainBaseline(index, {
+          record_id: id,
+          version_id: first.version,
+          effective_end: dayBefore(first.date),
+        });
+      }
+      // Adding the optional end date can narrow the projection under row policies.
+      // Retry without it rather than hiding an otherwise readable subject.
+      async function readVersionsAt(request: Record<string, unknown> & { select: string[] }) {
+        let dated: ImportBaseline[] = [];
+        if (compare) {
+          try {
+            dated = (await db.call("kernel_data_query", {
+              ...request,
+              select: [...request.select, "$effectiveEnd"],
+            })) as ImportBaseline[];
+            if (dated.length === request.limit) return dated;
+          } catch (error) {
+            if ((error as KernelFailure)?.envelope?.code !== "authorization_denied") throw error;
+          }
+        }
+        const rows = (await db.call("kernel_data_query", request)) as ImportBaseline[];
+        if (!dated.length) return rows;
+        const ends = new Map(dated.map((r) => [r.version_id, r.effective_end]));
+        return rows.map((r) => ({ ...r, effective_end: ends.get(r.version_id) }));
       }
       const pending = resolvedRows.flatMap((row, index) =>
         row.recordId && !row.ifVersion
@@ -587,7 +748,7 @@ async function runRecordImport(
           : [],
       );
       const readVersionExact = async (item: (typeof pending)[number], field: DataField) => {
-        const versions = (await db.call("kernel_data_query", {
+        const versions = await readVersionsAt({
           ...queryAt(item.date),
           where: [
             { field: "$id", op: "in", value: [item.id] },
@@ -599,16 +760,13 @@ async function runRecordImport(
           ],
           select: ["$id", "$version", ...projection(item.index)],
           limit: 1,
-        })) as ImportBaseline[];
+        });
         const row = versions.find((entry) => entry.record_id === item.id);
-        if (!row?.version_id || !uuidPattern.test(row.version_id))
-          throw new ImportVersionUnavailable(
-            `Row ${item.index + 1}: cannot read the record version on this date. Check access and preview again.`,
-          );
+        if (!row?.version_id || !uuidPattern.test(row.version_id)) throw unavailable(item.index);
         retainBaseline(item.index, row);
       };
       const readVersionPage = async (date: string, batch: typeof pending, field?: DataField) => {
-        const versions = (await db.call("kernel_data_query", {
+        const versions = await readVersionsAt({
           ...queryAt(date),
           where: [{ field: "$id", op: "in", value: batch.map(({ id }) => id) }],
           select: [
@@ -617,15 +775,21 @@ async function runRecordImport(
             ...new Set([...(field ? [field.id] : []), ...projection(batch[0]!.index)]),
           ],
           limit: batch.length,
-        })) as ImportBaseline[];
+        });
         const byId = new Map(versions.map((row) => [row.record_id, row]));
         for (const item of batch) {
           const { id, index } = item;
           const row = byId.get(id);
-          if (!row?.version_id || !uuidPattern.test(row.version_id))
-            throw new ImportVersionUnavailable(
-              `Row ${index + 1}: cannot read the record version on this date. Check access and preview again.`,
-            );
+          if (!row && !field) {
+            try {
+              await backfill(id, index, date);
+            } catch (error) {
+              if ((error as KernelFailure)?.envelope?.code !== "authorization_denied") throw error;
+              throw unavailable(index);
+            }
+            continue;
+          }
+          if (!row?.version_id || !uuidPattern.test(row.version_id)) throw unavailable(index);
           if (field) {
             const expectedVal = matchFilterValue(field, writes[index]!.values?.[field.id]);
             const expectedKey = batchMatchKey(field.type, expectedVal);
@@ -679,16 +843,47 @@ async function runRecordImport(
         for (const item of matched) await readVersionExact(item, matchField);
       }
     }
+    // Only carry earlier proposed values across dates sharing the same published
+    // baseline. An intervening published version supplies its own complete image.
+    const prior = new Map<string, { index: number; values: Map<string, FieldValue | undefined> }>();
+    for (const index of order) {
+      const row = resolvedRows[index]!;
+      const write = writes[index]!;
+      const baseline: ImportBaseline | undefined =
+        baselines.get(index) ??
+        (row.newRecordGroup ? { record_id: write.new_record_id! } : undefined);
+      if (!baseline) continue;
+      const key = row.newRecordGroup
+        ? "new:" + write.new_record_id
+        : (row.beforeFirst ? "before:" : "at:") + row.ifVersion;
+      const previous = input.history ? prior.get(key) : undefined;
+      if ((row.beforeFirst || row.newRecordGroup) && !previous)
+        assertRequiredFieldsForCreate(model, write.values ?? {}, index + 1);
+      const preview: ComparedImportRow = options.compareChanges
+        ? compareImportRow(row, write, baseline, previous?.values)
+        : { ...row };
+      if (row.newRecordGroup && previous) preview.continuation = true;
+      previewRows[index] = preview;
+      if (preview.changedFields?.length === 0) continue;
+      if (baseline.effective_end) preview.effectiveEnd = baseline.effective_end;
+      if (input.history) {
+        if (previous) previewRows[previous.index]!.effectiveEnd = dayBefore(write.effective_start);
+        const values = previous?.values ?? new Map<string, FieldValue | undefined>();
+        // An explicit clear overrides the published value until a later change.
+        for (const field of Object.keys(row.values)) values.set(field, write.values?.[field]);
+        prior.set(key, { index, values });
+      }
+    }
     const { matchBy: _resolvedMatchBy, ...frozenInput } = preparedInput;
-    const writeRowNumbers = previewRows.flatMap((row, i) =>
-      row.changedFields?.length === 0 ? [] : [i + 1],
+    const writeRowNumbers = order.flatMap((i) =>
+      previewRows[i]!.changedFields?.length === 0 ? [] : [i + 1],
     );
     const enrichedInput: RecordImport = {
       ...frozenInput,
       rows: writeRowNumbers.map((n) => resolvedRows[n - 1]!),
     };
-    // New record IDs depend on row position. Validate exactly the filtered request Save will replay.
-    if (writeRowNumbers.length && writeRowNumbers.length !== resolvedRows.length)
+    // Validate the exact filtered, ordered request Save will replay.
+    if (writeRowNumbers.length && (input.history || writeRowNumbers.length !== resolvedRows.length))
       writes = prepareRecordImport(definition, enrichedInput).writes;
     if (options.preview) assertRecordImportByteLimit(enrichedInput);
     const request = {
@@ -711,7 +906,7 @@ async function runRecordImport(
           request,
         )) as { id: number };
       } catch (error) {
-        if (options.preview && writeRowNumbers.length !== resolvedRows.length)
+        if (options.preview && (input.history || writeRowNumbers.length !== resolvedRows.length))
           throw previewFailure(error, writeRowNumbers);
         throw error;
       }

@@ -262,6 +262,10 @@ declare
   version_table text;
   version_filter text;
   row_data jsonb;
+  version_guards jsonb;
+  guard_version uuid;
+  guard_row jsonb;
+  guard_values jsonb;
   old_row jsonb;
   old_values jsonb;
   new_values jsonb;
@@ -346,6 +350,18 @@ begin
     return denied;
   end if;
 
+  -- Earlier rows in the draft can change ownership. Also check the original
+  -- reviewed version wherever it differs from the composed predecessor.
+  if position('"expected_version_id"' in inspected_cs.request_fingerprint) > 0 then
+    if not kernel_apply_consistent_versions(inspected_cs.request_fingerprint::jsonb->'writes') then
+      return denied;
+    end if;
+    select jsonb_object_agg((w->>'model_id') || '/' || (w#>>'{record_key,value}')::uuid::text ||
+      '/' || (w->>'effective_start'), w->>'expected_version_id') into version_guards
+    from jsonb_array_elements(inspected_cs.request_fingerprint::jsonb->'writes') w
+    where w->>'expected_version_id' is not null and w#>>'{record_key,type}' = 'record_id';
+  end if;
+
   for model in select value from jsonb_array_elements(coalesce(schema_json->'models', '[]'::jsonb)) loop
     model_id := model->>'id';
     version_table := kernel_draft_version_table(model);
@@ -378,6 +394,21 @@ begin
         case when mode = 'read' then cs.applied_order end
       into old_row;
 
+      guard_values := null;
+      if version_guards is not null then
+        guard_version := (version_guards->>(model_id || '/' || (row_data->>'record_id') ||
+          '/' || (row_data->>'effective_start')))::uuid;
+        if guard_version is not null and guard_version is distinct from (old_row->>'id')::uuid then
+          execute format('select to_jsonb(v) from %I v where v.id=$1 and v.record_id=$2 and v.app_id=$3 and v.customer_id=$4%s',
+            version_table, version_filter)
+          using guard_version, (row_data->>'record_id')::uuid, requested_app_id, requested_customer_id
+          into guard_row;
+          if guard_row is null then return denied; end if;
+          -- This is an access check only. Never copy this image into a reversal.
+          guard_values := kernel_policy_row_values(guard_row, model);
+        end if;
+      end if;
+
       old_values := case when old_row is null then null else kernel_policy_row_values(old_row, model) end;
       new_values := kernel_policy_row_values(row_data, model);
 
@@ -386,7 +417,7 @@ begin
         touched_fields := '[]'::jsonb;
       else
         if old_row is null then
-          operation := 'create';
+          operation := case when guard_values is not null and mode <> 'revert' then 'update' else 'create' end;
         elsif (old_row->>'change_set_id')::bigint = inspected_id then
           execute format(
             'select not exists (select 1 from %I v join change_set vcs on vcs.id=v.change_set_id and vcs.app_id=v.app_id and vcs.customer_id=v.customer_id ' ||
@@ -428,6 +459,7 @@ begin
       read_fields := kernel_policy_required_read_fields(operation, touched_fields, old_values, old_row->'metadata');
       if not kernel_policy_required_fields_allowed(policy, model_id, 'read', read_fields)
         or (old_row is not null and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, old_values))
+        or (guard_values is not null and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, guard_values))
         or (operation <> 'delete' and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, new_values))
       then
         return denied;
@@ -436,6 +468,7 @@ begin
       if allow_actor_id and (
         not kernel_policy_required_fields_allowed(policy, model_id, 'history', '["$historyActorId"]'::jsonb)
         or (old_row is not null and not kernel_policy_record_allowed(policy, model_id, 'history', '["$historyActorId"]'::jsonb, old_values))
+        or (guard_values is not null and not kernel_policy_record_allowed(policy, model_id, 'history', '["$historyActorId"]'::jsonb, guard_values))
         or (operation <> 'delete' and not kernel_policy_record_allowed(policy, model_id, 'history', '["$historyActorId"]'::jsonb, new_values))
       ) then
         allow_actor_id := false;
@@ -443,6 +476,7 @@ begin
       if allow_notes and (
         not kernel_policy_required_fields_allowed(policy, model_id, 'history', '["$historyNotes"]'::jsonb)
         or (old_row is not null and not kernel_policy_record_allowed(policy, model_id, 'history', '["$historyNotes"]'::jsonb, old_values))
+        or (guard_values is not null and not kernel_policy_record_allowed(policy, model_id, 'history', '["$historyNotes"]'::jsonb, guard_values))
         or (operation <> 'delete' and not kernel_policy_record_allowed(policy, model_id, 'history', '["$historyNotes"]'::jsonb, new_values))
       ) then
         allow_notes := false;
@@ -450,7 +484,8 @@ begin
 
       if mode in ('manage', 'approve') then
         if not kernel_policy_required_fields_allowed(policy, model_id, operation, touched_fields)
-          or (operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, operation, touched_fields, old_values))
+          or (operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, operation, touched_fields, coalesce(old_values, guard_values)))
+          or (guard_values is not null and old_row is not null and not kernel_policy_record_allowed(policy, model_id, operation, touched_fields, guard_values))
           or (operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, operation, touched_fields, new_values))
         then
           return denied;
@@ -1635,6 +1670,15 @@ begin
       select value into model from jsonb_array_elements(schema_json->'models') where value->>'id'=item->>'model_id';
       proposed := kernel_apply_read_baseline(original.app_id,original.customer_id,item->>'model_id',
         key_id,(item->>'effective_start')::date,model->>'kind'='lookup');
+      if item->'before_first' = 'true'::jsonb then
+        -- A concurrent opening may have turned this date into an ordinary update.
+        if proposed->>'id' is not null then
+          item := item - 'before_first';
+        else
+          proposed := kernel_apply_read_baseline(original.app_id,original.customer_id,item->>'model_id',
+            key_id,null,model->>'kind'='lookup');
+        end if;
+      end if;
       if proposed->>'id' is null then
         perform kernel_draft_fail('stale_draft','The proposed record no longer has a version at this date');
       end if;

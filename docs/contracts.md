@@ -1169,7 +1169,7 @@ The app/import/agent compiler may start from any product input. Kernel apply see
 
 Draft writes retain envelope-order relation visibility. A target version must be written earlier in the draft before a later source may reference it; reserving the target record row alone does not make it visible. To create a parent with dependent records, put the parent first in one `operations.apply` batch. That order works in both modes, and the whole batch commits or fails together. See the [package example](../packages/arrusted/arrusted/README.md#create-a-parent-and-its-dependent-records-together). Dry runs follow the relation rule for the requested mode. Anonymous creates have no caller-addressable subject. If `provenance` is supplied, it is stored on the emitted version row.
 
-An existing-record update or deletion may supply `expected_version_id` in either mode. The kernel compares it with the mainline version visible at `effective_start` under the record locks and returns `version_conflict` when that version changed, is missing, or is a tombstone. A declared policy must authorize the write before the kernel discloses a conflict. If the record ID does not resolve in the tenant, a declared policy returns `authorization_denied` because there is no subject to authorize. A draft guard compares with mainline even when an earlier write in the same envelope supplies the draft's predecessor.
+An existing-record update or deletion may supply `expected_version_id` in either mode. Under a declared authorization policy, if one update supplies it, every write to that same record ID in the batch must supply its own reviewed version and a YYYY-MM-DD effective date. Other records are independent. The kernel compares it with the mainline version visible at `effective_start` under the record locks and returns `version_conflict` when that version changed, is missing, or is a tombstone. A declared policy must authorize the write before the kernel discloses a conflict. If the record ID does not resolve in the tenant, a declared policy returns `authorization_denied` because there is no subject to authorize. A draft guard compares with mainline even when an earlier write in the same envelope supplies the draft's predecessor.
 
 All client data writes, including agent-produced writes, must enter through `ApplyChangeSet`. The agent runtime has its own `agent_run` ledger write path for audit/provenance, but that path cannot create, edit, tombstone, or approve client records.
 
@@ -2023,7 +2023,12 @@ import ID. Hosts that need to resume after a restart must retain this request.
 
 Both direct and draft import updates carry the subject's reviewed version as
 `ifVersion`. Preview resolves it at the effective date for matched and explicit
-IDs. A programmatic caller can supply the version directly. Creates have no
+IDs. For an explicit ID before its first version, preview instead sets
+`beforeFirst` and pins the first published version. The kernel checks
+`before_first` with `expected_version_id` under lock. That future image
+guards identity and access and supplies no values to the opening row.
+An ordinary update pins its starting version, not the end of the period.
+A programmatic caller can supply the version directly. Creates have no
 version guard. If any subject version differs at Save, the whole change set
 is refused. Preview again after a confirmed conflict. If the reply was lost,
 retry the exact prepared request without matching or refreshing versions.

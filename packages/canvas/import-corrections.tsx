@@ -94,6 +94,8 @@ export function checkRowIssues(
     rowIssues,
     // Date failures prevent validating the full set of matched identities.
     canLeaveOut:
+      // Different historical keys may identify the same record. Only IDs group safely here.
+      (!mapping.history || !!mapping.recordIdColumn) &&
       issues.length > 0 &&
       rowIssues.length === issues.length &&
       !issues.some(

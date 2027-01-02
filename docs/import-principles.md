@@ -118,9 +118,17 @@ A single column may serve both purposes. Direct callers can specify
 
 Resolve matches, relationship labels, corrections and version guards at the
 row's effective date. Freeze those dates with the reviewed values and targets.
-An unresolved relationship never changes a related record's timeline. Submit
-multiple versions of one record in separate batches, preferably oldest first. The kernel
-still derives end dates.
+An unresolved relationship never changes a related record's timeline. Ordinary imports
+reject repeated identities. For a confirmed changelog use `history: true`
+with distinct dates per record and an Arrusted ID column or stable unique
+text key. Preview follows source order. Apply the frozen writes oldest first
+in one submission. Never split a record's history to skip a failed row.
+
+Only an explicit Arrusted record ID may extend a record before its first
+version. Provide complete opening values. A later name match cannot establish
+identity. The preview shows the inclusive end where readable. The database
+derives it from the next version at publication. A new intervening version
+can shorten that range.
 
 ### Preview a mixed file
 

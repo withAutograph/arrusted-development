@@ -175,6 +175,50 @@ describe("DataImporter UI", () => {
     relationLookup: { warehouse: "title" },
   };
 
+  it.each([true, false])(
+    "only offers whole-record exclusions for changelogs (mapped IDs %s)",
+    async (byId) => {
+      const model = {
+        ...shipmentModel,
+        fields: shipmentModel.fields.map((f) => (f.id === "title" ? { ...f, is_unique: true } : f)),
+      };
+      const id = "aaaaaaaa-1111-4111-8111-111111111111";
+      const rows = [
+        { ID: id, Date: "2022-01-01", Title: "A", Warehouse: "Unknown" },
+        { ID: id.toUpperCase(), Date: "2023-01-01", Title: "B", Warehouse: "East" },
+        {
+          ID: "bbbbbbbb-1111-4111-8111-111111111111",
+          Date: "2023-01-01",
+          Title: "C",
+          Warehouse: "East",
+        },
+      ];
+      const issue = relationIssue(1, "unresolved_relation", "Unknown", "warehouse", "Warehouse");
+      render(
+        <DataImporter
+          asOf="2026-12-17"
+          mode="draft"
+          model={model}
+          models={[model, warehouseModel]}
+          initialMapping={{
+            ...shipmentMapping,
+            history: true,
+            effectiveStartColumn: "Date",
+            ...(byId ? { recordIdColumn: "ID" } : { matchBy: "title" }),
+          }}
+          initialSource={{ fileName: "shipments.csv", headers: Object.keys(rows[0]!), rows }}
+          onPreview={async () => ({ ok: false, error: issue.message, issues: [issue] })}
+          onSave={vi.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+      await screen.findByRole("alert");
+      if (byId)
+        expect(screen.getByRole("button", { name: "Leave out 2 and preview 1 row" })).toBeTruthy();
+      else expect(screen.queryByRole("button", { name: /Leave out/ })).toBeNull();
+    },
+  );
+
   it("submits one corrected 92-row proposal, replays it, and keeps only the eight held rows", async () => {
     const heldNumbers = [14, 25, 36, 47, 58, 69, 80, 91];
     const rows = Array.from({ length: 100 }, (_, index) => ({
@@ -1175,6 +1219,124 @@ describe("DataImporter UI", () => {
     expect(rows[1]?.textContent).toContain("Revenue Ops");
   });
 
+  it("lets a person identify a backfill and confirm a changelog without reordering the file", async () => {
+    const id = "22222222-2222-4222-8222-222222222222";
+    const onPreview = vi.fn(async () => ({
+      ok: true as const,
+      schemaRevisionId: "12",
+      frozenInput: {},
+      writeRowNumbers: [2, 1],
+      rows: [
+        {
+          recordId: id,
+          beforeFirst: true,
+          values: { title: "Later" },
+          effectiveStart: "2023-01-01",
+          effectiveEnd: "2024-12-31",
+        },
+        {
+          recordId: id,
+          beforeFirst: true,
+          values: { title: "Earlier" },
+          effectiveStart: "2022-01-01",
+          effectiveEnd: "2022-12-31",
+        },
+      ],
+    }));
+    render(
+      <DataImporter
+        asOf="2026-01-01"
+        model={noteModel}
+        models={[noteModel]}
+        mode="draft"
+        initialSource={{
+          fileName: "notes.csv",
+          headers: ["Key", "Date", "Title"],
+          rows: [
+            { Key: id, Date: "2023-01-01", Title: "Later" },
+            { Key: id, Date: "2022-01-01", Title: "Earlier" },
+          ],
+        }}
+        initialMapping={{
+          model: "note",
+          columns: { Title: "title" },
+          effectiveStartColumn: "Date",
+        }}
+        onPreview={onPreview}
+        onSave={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Match existing by"), { target: { value: "id:Key" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Import as a changelog/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    const table = await screen.findByTestId("import-preview");
+    expect(onPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mapping: expect.objectContaining({ history: true, recordIdColumn: "Key" }),
+      }),
+    );
+    const rows = table.querySelectorAll("tbody tr");
+    expect(rows[0]?.textContent).toContain("Backfill");
+    expect(rows[0]?.textContent).toContain("Through 2024-12-31");
+    expect(rows[1]?.textContent).toContain("Through 2022-12-31");
+  });
+
+  it.each(["removed", "deal_code"])(
+    "keeps a stale changelog repairable until the match column is unmapped (%s)",
+    (matchBy) => {
+      render(
+        <DataImporter
+          asOf="2026-01-01"
+          mode="draft"
+          model={dealModel}
+          models={[dealModel]}
+          initialSource={{
+            fileName: "history.csv",
+            headers: ["Code", "Title", "Date"],
+            rows: [{ Code: "D", Title: "Deal", Date: "2024-01-01" }],
+          }}
+          initialMapping={{
+            model: "deal",
+            columns: { Code: "", Title: "title" },
+            matchBy,
+            effectiveStartColumn: "Date",
+            history: true,
+          }}
+          onPreview={vi.fn()}
+          onSave={vi.fn()}
+        />,
+      );
+      const history = () =>
+        screen.queryByRole("checkbox", {
+          name: /Import as a changelog/,
+        }) as HTMLInputElement | null;
+      expect(history()?.checked).toBe(true);
+      fireEvent.change(screen.getByLabelText("Map column Title"), { target: { value: "" } });
+      expect(history()?.checked).toBe(true);
+      if (matchBy === "deal_code")
+        expect((screen.getByLabelText("Match existing by") as HTMLSelectElement).value).toBe(
+          matchBy,
+        );
+      fireEvent.change(screen.getByLabelText("Map column Code"), {
+        target: { value: "deal_code" },
+      });
+      expect(history()?.checked).toBe(true);
+      fireEvent.change(screen.getByLabelText("Match existing by"), {
+        target: { value: "deal_code" },
+      });
+      expect(history()?.checked).toBe(true);
+      fireEvent.change(screen.getByLabelText("Map column Code"), { target: { value: "" } });
+      expect(history()).toBeNull();
+      fireEvent.change(screen.getByLabelText("Map column Code"), {
+        target: { value: "deal_code" },
+      });
+      fireEvent.change(screen.getByLabelText("Match existing by"), {
+        target: { value: "deal_code" },
+      });
+      expect(history()?.checked).toBe(false);
+    },
+  );
+
   it("filters unchanged rows and shows authorized differences using the original row numbers", async () => {
     const newWarehouse = "22222222-2222-4222-8222-222222222222";
     const frozenInput = { requestId: "only-one-write" };
@@ -1242,7 +1404,11 @@ describe("DataImporter UI", () => {
         .slice(0, 2)
         .map((header) => header.textContent),
     ).toEqual(["Change", "Effective date"]);
-    expect(onPreviewSummary).toHaveBeenLastCalledWith("0 new, 1 updated, 1 unchanged, 0 left out");
+    await waitFor(() =>
+      expect(onPreviewSummary).toHaveBeenLastCalledWith(
+        "0 new, 1 updated, 1 unchanged, 0 left out",
+      ),
+    );
     expect(preview.getByText("Update")).toBeTruthy();
     expect(preview.getByText("Dispatch correction")).toBeTruthy();
     expect(preview.getByRole("option", { name: "Dispatch correction (1)" })).toBeTruthy();

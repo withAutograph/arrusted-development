@@ -13,7 +13,7 @@ import { previewMappedImport, applyRecordImport } from "arrusted/import/server";
 
 const options = { mode: "mainline" as const, changeTypeId: "stock" };
 // Explicitly ignored headers are present in mapping.columns with an empty target.
-const descriptions = [mapping.effectiveStartColumn, mapping.changeLabelColumn, mapping.dateSourceColumn];
+const descriptions = [mapping.recordIdColumn, mapping.effectiveStartColumn, mapping.changeLabelColumn, mapping.dateSourceColumn];
 if (rows.some(row => Object.keys(row).some(key => !Object.hasOwn(mapping.columns, key) && !descriptions.includes(key)))) {
   throw new Error("Mapping review required");
 }

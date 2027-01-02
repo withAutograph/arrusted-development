@@ -3172,6 +3172,7 @@ fn compile_seed_change_sets(
                                 )
                             })?,
                         expected_version_id: None,
+                        before_first: false,
                         effective_start,
                         values: Some(values),
                         custom_fields: None,
