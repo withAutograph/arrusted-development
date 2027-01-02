@@ -934,7 +934,7 @@ test("mapped structured values reject encoded clears and compare equivalent inst
       },
     ],
   });
-  const batch = (amount: string, price: string, mixed = false) =>
+  const batch = (amount: string, price: string | object, mixed = false) =>
     previewMappedImport(target.definition, context, {
       asOf,
       mapping: {
@@ -946,7 +946,7 @@ test("mapped structured values reject encoded clears and compare equivalent inst
         {
           Code: "A",
           Amount: amount,
-          Rate: JSON.stringify({ ...rate, amount: price }),
+          Rate: JSON.stringify(typeof price === "string" ? { ...rate, amount: price } : price),
           Parent: parent.toUpperCase(),
         },
         ...(mixed ? [{ Code: "B", Amount: "23" }] : []),
@@ -957,10 +957,16 @@ test("mapped structured values reject encoded clears and compare equivalent inst
     ok: true,
     preview: { previewRows: [{ changedFields: ["amount", "rate"] }] },
   });
-  for (const mixed of [true, false])
+  for (const mixed of [true, false]) {
+    await expect(
+      batch("100", { type: "money_rate", value: rate, unexpected: true }, mixed),
+    ).rejects.toMatchObject({
+      envelope: { code: "contract_validation_failed" },
+    });
     await expect(batch("100." + "0".repeat(29), "10", mixed)).rejects.toMatchObject({
       envelope: { code: "contract_validation_failed" },
     });
+  }
   const preview = (tags: string) =>
     previewMappedImport(target.definition, context, {
       asOf,

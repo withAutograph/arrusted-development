@@ -316,6 +316,8 @@ function sameDecimal(stored: string, value: string) {
 }
 
 function sameCell(before: FieldValue | undefined, after: FieldValue | undefined) {
+  // A noncanonical wire envelope must reach kernel validation even if the value matches.
+  if (after && Object.keys(after).some((key) => key !== "type" && key !== "value")) return false;
   if (before?.type === "number" && after?.type === "number")
     return sameDecimal(before.value, after.value);
   if (before?.type === "money_rate" && after?.type === "money_rate") {
