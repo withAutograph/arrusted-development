@@ -17,7 +17,7 @@ const ignoredElements = new Set([
 // Keep words split across inline markup intact. Unknown containers separate
 // blocks by default, so adjacent amounts cannot accidentally become one.
 const inlineElements = new Set(
-  "abbr bdi bdo cite code data del dfn font ins kbd label mark q ruby rt rp s samp small span strike sub sup time tt u var wbr".split(
+  "abbr bdi bdo cite code data dfn font kbd label mark output q ruby rt rp samp small span sub sup time tt u var wbr".split(
     " ",
   ),
 );
@@ -72,6 +72,14 @@ function renderElement(node: HtmlElement, parts: string[]): string {
   const content = parts.join("");
   const tag = node.tagName;
 
+  if (tag === "del" || tag === "s" || tag === "strike" || tag === "ins") {
+    if (!content.trim()) return "";
+    return ` (${tag === "ins" ? "Inserted" : "Removed"}: ${content.trim()}) `;
+  }
+  // Four leading spaces would turn a row into a Markdown code block,
+  // which the document viewer omits.
+  if (tag === "pre")
+    return paragraph(content.replace(/^[ \t]+/gm, (indent) => "\u00a0".repeat(indent.length)));
   if (tag === "img")
     return escapeText(node.attrs.find((attr) => attr.name === "alt")?.value.trim() ?? "");
   if (tag === "br" || tag === "hr") return "\n\n";

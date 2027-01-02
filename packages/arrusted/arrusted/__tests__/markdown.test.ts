@@ -148,3 +148,21 @@ test("a layout table with a spacer preserves the message structure", () => {
     '<table role="presentation"><tr><td></td><td><h2>Invoice</h2><p>Pay today</p></td></tr></table>';
   expect(renderDocument(toMarkdown({ html }))).toContain("<h2>Invoice</h2><p>Pay today</p>");
 });
+
+test("separates superseded values from their replacements", () => {
+  const html =
+    "<p><del>500</del><ins>300</ins></p><p><s>$50</s> $30</p><p><strike>Old</strike>New</p>";
+  const doc = renderDocument(toMarkdown({ html }));
+  expect(doc).toContain("(Removed: 500)  (Inserted: 300)");
+  expect(doc).toContain("(Removed: $50)  $30");
+  expect(doc).toContain("(Removed: Old) New");
+});
+
+test("indented lines remain visible in the document viewer", () => {
+  const doc = renderDocument(
+    toMarkdown({ html: "<pre>Items:\n    Consulting  $500\n\tTravel  $200\nTotal $700</pre>" }),
+  );
+  expect(doc).toContain("Consulting  $500");
+  expect(doc).toContain("Travel  $200");
+  expect(doc).toContain("Total $700");
+});
