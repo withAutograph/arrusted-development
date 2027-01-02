@@ -1889,3 +1889,48 @@ fn generated_document_fields_validate_and_preserve_prior_references() {
     assert_eq!(versions[1].get::<_, String>(1), "**Hello**");
     drop_test_database!(client, schema_name);
 }
+
+#[test]
+fn lookup_documents_keep_long_markdown_out_of_the_text_index() {
+    let mut compiled = compiled("long_mail");
+    let model = &mut compiled.schema.models[0];
+    model.kind = ModelKind::Lookup;
+    model.fields[0].is_unique = false;
+    model.display_field_id = Some(FieldId::from("name"));
+    model.fields.push(field("body", FieldType::Markdown, false));
+    let (mut client, schema_name) = test_database!(&compiled);
+    let id = Uuid::parse_str("018f6bf3-1ea5-7812-9a5a-a1f5b04f2002").unwrap();
+    let body: String = (0..1024_u64)
+        .map(|n| format!("{:016x}\n", n.wrapping_mul(0x9e3779b97f4a7c15)))
+        .collect();
+    let request = apply_request(
+        "long_mail",
+        vec![write(
+            "company",
+            id,
+            "2026-05-01",
+            BTreeMap::from([
+                (FieldId::from("name"), FieldValue::Text("Account".into())),
+                (FieldId::from("body"), FieldValue::Text(body.clone())),
+            ]),
+        )],
+        "long",
+    );
+    let result: Value = client
+        .query_one(
+            "select kernel_apply_change_set($1::jsonb)",
+            &[&json!(request)],
+        )
+        .unwrap()
+        .get(0);
+    assert!(result.get("error").is_none(), "{result:#}");
+    let saved: String = client
+        .query_one(
+            "select values#>>'{body,value}' from lookup_version where record_id=$1",
+            &[&id],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(saved, body);
+    drop_test_database!(client, schema_name);
+}

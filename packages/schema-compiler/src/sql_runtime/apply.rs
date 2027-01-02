@@ -2327,7 +2327,8 @@ begin
     ) values (
       projected_version_id,projected_app_id,projected_customer_id,projected_model_id,
       projected_record_id,field_id,field_type,
-      case when field_type in ('text','markdown','iso_country','iso_currency','enum') then typed_value->>'value' end,
+      -- Markdown stays in the snapshot. The text B-tree cannot hold a whole document.
+      case when field_type in ('text','iso_country','iso_currency','enum') then typed_value->>'value' end,
       case when field_type='number' then (typed_value->>'value')::numeric
            when field_type='money_rate' then (typed_value#>>'{value,amount}')::numeric end,
       case when field_type='bool' then (typed_value->>'value')::boolean end,
