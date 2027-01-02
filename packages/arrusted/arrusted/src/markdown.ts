@@ -19,6 +19,8 @@ const paragraphElements = new Set([
   "article",
   "aside",
   "blockquote",
+  "caption",
+  "center",
   "dd",
   "details",
   "div",
@@ -28,6 +30,10 @@ const paragraphElements = new Set([
   "figcaption",
   "figure",
   "footer",
+  "form",
+  "hgroup",
+  "legend",
+  "nav",
   "header",
   "main",
   "p",
@@ -87,6 +93,8 @@ function renderElement(node: HtmlElement, parts: string[]): string {
   const content = parts.join("");
   const tag = node.tagName;
 
+  if (tag === "img")
+    return escapeText(node.attrs.find((attr) => attr.name === "alt")?.value.trim() ?? "");
   if (tag === "br" || tag === "hr") return "\n\n";
   if (tag === "ul" || tag === "ol") return renderList(node, parts);
   if (tag === "tr") {
@@ -105,6 +113,8 @@ function renderElement(node: HtmlElement, parts: string[]): string {
     return heading ? paragraph(`${"#".repeat(Math.min(Number(tag[1]), 3))} ${heading}`) : "";
   }
   if (tag === "b" || tag === "strong" || tag === "i" || tag === "em") {
+    // A formatting wrapper around a block must not swallow Markdown syntax.
+    if (content.includes("\n")) return content;
     const marker = tag === "b" || tag === "strong" ? "**" : "*";
     return content.replace(/\S(?:[^\n]*\S)?/g, (line) => `${marker}${line}${marker}`);
   }
@@ -118,7 +128,11 @@ function renderElement(node: HtmlElement, parts: string[]): string {
     );
     // Email templates often wrap multiple paragraphs in one link.
     // Emit its destination once and preserve the remaining text.
-    return content.replace(/\S(?:[^\n]*\S)?/, (line) => `[${line}](${target})`);
+    return content.replace(
+      /^(\s*(?:(?:#{1,3}|-|\d+\.) )?)(\S[^\n]*)/,
+      (_, prefix, line) =>
+        `${prefix}[${line.trimEnd()}](${target})${line.slice(line.trimEnd().length)}`,
+    );
   }
   return paragraphElements.has(tag) ? paragraph(content) : content;
 }

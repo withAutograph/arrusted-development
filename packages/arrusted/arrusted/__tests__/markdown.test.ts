@@ -113,3 +113,20 @@ test("custom list numbers survive the viewer's automatic renumbering", () => {
   });
   expect(renderDocument(body)).toContain("<p>4. Approve</p><p>2. Sign</p>");
 });
+
+test("legacy mail blocks remain separate even inside formatting wrappers", () => {
+  const html =
+    "<center>Invoice 17</center><center>200 due</center><b><h2>Scope</h2><ol><li>One</li><li>Two</li></ol></b>";
+  const doc = renderDocument(toMarkdown({ html }));
+  expect(doc).toContain("<p>Invoice 17</p><p>200 due</p><h2>Scope</h2><ol>");
+  expect(doc).toContain("<li><p>Two</p></li>");
+});
+
+test("heading and image-button links retain their destinations and text without loading images", () => {
+  const html =
+    '<a href="/report"><h2>Report</h2></a><a href="/invoice"><img alt="View invoice" src="track.gif"></a>';
+  const doc = renderDocument(toMarkdown({ html }));
+  expect(doc).toMatch(/<h2><a [^>]*href="\/report">Report<\/a><\/h2>/);
+  expect(doc).toContain('href="/invoice">View invoice</a>');
+  expect(doc).not.toContain("track.gif");
+});
