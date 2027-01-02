@@ -1404,7 +1404,11 @@ describe("DataImporter UI", () => {
         .slice(0, 2)
         .map((header) => header.textContent),
     ).toEqual(["Change", "Effective date"]);
-    expect(onPreviewSummary).toHaveBeenLastCalledWith("0 new, 1 updated, 1 unchanged, 0 left out");
+    await waitFor(() =>
+      expect(onPreviewSummary).toHaveBeenLastCalledWith(
+        "0 new, 1 updated, 1 unchanged, 0 left out",
+      ),
+    );
     expect(preview.getByText("Update")).toBeTruthy();
     expect(preview.getByText("Dispatch correction")).toBeTruthy();
     expect(preview.getByRole("option", { name: "Dispatch correction (1)" })).toBeTruthy();
