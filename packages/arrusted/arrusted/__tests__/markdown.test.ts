@@ -1,0 +1,115 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test } from "vitest";
+
+import { toMarkdown } from "../src/markdown";
+import { MarkdownDocument } from "../src/ui/documents";
+
+function renderDocument(value: string): string {
+  return renderToStaticMarkup(createElement(MarkdownDocument, { value }));
+}
+
+test("converts email structure to text and formatting supported by the document viewer", () => {
+  const markdown = toMarkdown({
+    html: `<!doctype html><html><head><title>Email</title></head><body>
+      <table role="presentation"><tr><td>
+      <h2>Invoice &amp; due</h2>
+      <div>Hello <strong>team</strong><br>Amount below.</div>
+      <ul><li>First <em>item</em></li><li>Next<ol><li>Review</li><li>Pay</li></ol></li></ul>
+      <table><tr><th>Item</th><th>Total</th></tr><tr><td>Work</td><td>$17</td></tr></table>
+      </td></tr></table></body></html>`,
+    text: "Plain alternative",
+  });
+  const document = renderDocument(markdown);
+  expect(document).toContain("<h2>Invoice &amp; due</h2>");
+  expect(document).toContain("<p>Hello <strong>team</strong></p><p>Amount below.</p>");
+  expect(document).toContain(
+    "<ul><li><p>First <em>item</em></p></li><li><p>Next</p><ol><li><p>Review</p></li><li><p>Pay</p></li></ol></li></ul>",
+  );
+  expect(document).toContain("<p>Item | Total</p><p>Work | $17</p>");
+  expect(document).not.toContain("Plain alternative");
+});
+
+test("retains safe link destinations and drops active content and images", () => {
+  const markdown = toMarkdown({
+    html: `<p><a href="https://example.test/pack(2)?one=1&amp;two=2">Packet</a>
+      <a href="/attachments">Attachments</a>
+      <a href="java&#x09;script:alert(1)">Unsafe link label</a>
+      <a href="//example.test/remote">Protocol-relative link label</a>
+      <img src="https://example.test/pixel.gif" onload="run()"></p>
+      <script>script contents</script><style>style contents</style>`,
+  });
+  const document = renderDocument(markdown);
+  expect(document).toContain('href="https://example.test/pack%282%29?one=1&amp;two=2">Packet</a>');
+  expect(document).toContain('href="/attachments">Attachments</a>');
+  expect(document).toContain("Unsafe link label Protocol-relative link label");
+  expect(document.match(/<a /g)).toHaveLength(2);
+  expect(markdown).not.toMatch(/pixel\.gif|script contents|style contents|run\(\)/);
+});
+
+test("preserves literal plain text when HTML has no readable body", () => {
+  const markdown = toMarkdown({
+    html: '<script>ignored</script><img src="https://example.test/pixel.gif">',
+    text: "# Reminder\r\n1. *literal* [link](https://example.test)\r\n<figure> &copy;",
+  });
+  expect(renderDocument(markdown)).toContain(
+    "<p># Reminder</p><p>1. *literal* [link](https://example.test)</p><p>&lt;figure&gt; &amp;copy;</p>",
+  );
+  expect(toMarkdown({})).toBe("");
+});
+
+test("a multi-line link emits one destination and keeps every line", () => {
+  const markdown = toMarkdown({
+    html: '<a href="https://example.test/details">Details<br>Second line<br>Last line</a>',
+  });
+  expect(markdown).toBe("[Details](https://example.test/details)\n\nSecond line\n\nLast line");
+});
+
+test("preformatted message rows remain separate in the viewer", () => {
+  const body = toMarkdown({ html: "<pre><span>Item A  10</span>\n<span>Item B  20</span></pre>" });
+  expect(renderDocument(body)).toContain("<p>Item A  10</p><p>Item B  20</p>");
+});
+
+test("excessive nesting fails explicitly instead of expanding the subtrees", () => {
+  expect(() => toMarkdown({ html: "<ul><li>".repeat(60) + "item" })).toThrow(/nesting/);
+});
+
+test("preserves long internal spacing in a preformatted message", () => {
+  const row = "Item" + " ".repeat(50_000) + "10";
+  expect(toMarkdown({ html: `<pre>${row}</pre>` })).toBe(row);
+});
+
+test.each(["hidden", 'style="display:none"'])(
+  "a hidden message body (%s) uses plain text",
+  (attribute) => {
+    expect(
+      toMarkdown({
+        html: `<html><body ${attribute}>Preview</body></html>`,
+        text: "Actual message",
+      }),
+    ).toBe("Actual message");
+  },
+);
+
+test("an email preheader alone does not replace a plain text body", () => {
+  expect(
+    toMarkdown({
+      html: '<div>&zwnj;&nbsp;</div><ol start="4"><li hidden>Preview</li></ol><span style="color:red; display: none">Hidden</span>',
+      text: "Actual message",
+    }),
+  ).toBe("Actual message");
+});
+
+test("separates labels from values in definition lists", () => {
+  const body = toMarkdown({
+    html: "<dl><dt>Amount</dt><dd>$17</dd><dt>Due</dt><dd>Friday</dd></dl>",
+  });
+  expect(renderDocument(body)).toContain("<p>Amount</p><p>$17</p><p>Due</p><p>Friday</p>");
+});
+
+test("custom list numbers survive the viewer's automatic renumbering", () => {
+  const body = toMarkdown({
+    html: '<ol start="4" reversed><li>Approve</li><li value="2">Sign</li></ol>',
+  });
+  expect(renderDocument(body)).toContain("<p>4. Approve</p><p>2. Sign</p>");
+});
