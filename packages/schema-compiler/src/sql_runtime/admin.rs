@@ -1470,11 +1470,11 @@ begin
         );
       else
         column_type := case field_type
-          when 'text' then 'text' when 'iso_country' then 'text' when 'iso_currency' then 'text'
+          when 'text' then 'text' when 'markdown' then 'text' when 'iso_country' then 'text' when 'iso_currency' then 'text'
           when 'enum' then 'text' when 'number' then 'numeric' when 'bool' then 'boolean'
           when 'date' then 'date' when 'datetime' then 'timestamp with time zone'
           when 'relation' then 'uuid' when 'text_list' then 'text[]' when 'known_aliases' then 'text[]'
-          when 'json' then 'jsonb' else null end;
+          when 'pdf' then 'jsonb' when 'json' then 'jsonb' else null end;
         if column_type is null then
           return kernel_admin_validation_error(jsonb_build_array(jsonb_build_object(
             'path', 'models.fields.type', 'code', 'unsupported_field_type', 'message', 'field type cannot be validated against the materialized catalog'

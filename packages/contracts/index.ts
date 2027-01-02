@@ -10,6 +10,22 @@ import type {
 export type * from "./wire.generated";
 export type * from "./integrations";
 
+/** Declared fields that reuse an existing value representation. */
+export function wireValueType(type: string): string {
+  switch (type) {
+    case "iso_country":
+    case "iso_currency":
+    case "markdown":
+      return "text";
+    case "pdf":
+      return "json";
+    case "known_aliases":
+      return "text_list";
+    default:
+      return type;
+  }
+}
+
 export type TenantScope = {
   // TS convenience shape; KernelClient implementations translate to snake_case wire keys.
   appId: AppId;

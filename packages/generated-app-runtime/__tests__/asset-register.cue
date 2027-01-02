@@ -18,6 +18,8 @@ manifest: #AppManifest & {
         {id: "owner", label: "Owner", type: "relation", target_model: "employee"},
         {id: "tags", label: "Tags", type: "text_list"},
         {id: "aliases", label: "Aliases", type: "known_aliases"},
+        {id: "attachment", label: "Attachment", type: "pdf"},
+        {id: "body", label: "Body", type: "markdown"},
         {id: "attributes", label: "Attributes", type: "json"},
         {id: "status", label: "Status", type: "enum", option_set: [{id:"available",label:"Available"},{id:"assigned",label:"Assigned"}]},
         {id: "country", label: "Country", type: "iso_country"},

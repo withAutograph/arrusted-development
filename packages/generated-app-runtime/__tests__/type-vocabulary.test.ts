@@ -1,4 +1,5 @@
 import { expect, test } from "vite-plus/test";
+import type { PdfValue } from "../pdf";
 import type { FormActionResult } from "@autograph/generated-app-runtime/errors";
 import type {
   DataClient,
@@ -30,6 +31,13 @@ const assetCreateField: AssetCreateField = "customSerial";
 const assetUpdateField: AssetUpdateField = "customCustodian";
 const manyRelationCreateField: CategoryCreateField = "relatedAssets";
 const manyRelationUpdateField: CategoryUpdateField = "relatedAssets";
+const documentTypes: [
+  Equal<FullAssetRecord["attachment"], PdfValue | null>,
+  Equal<AssetCreateInput["attachment"], PdfValue | undefined>,
+  Equal<AssetUpdateInput["attachment"], PdfValue | null | undefined>,
+  Equal<FullAssetRecord["body"], string | null>,
+] = [true, true, true, true];
+
 const aliasesMatchWrites: [
   Equal<AssetCreateField, keyof AssetCreateInput>,
   Equal<AssetUpdateField, keyof AssetUpdateInput>,
@@ -303,6 +311,7 @@ test("generated aliases are the same writable vocabulary used by create and upda
   expect(assetUpdateField).toBe("customCustodian");
   expect(manyRelationCreateField).toBe("relatedAssets");
   expect(manyRelationUpdateField).toBe("relatedAssets");
+  expect(documentTypes).toEqual([true, true, true, true]);
   expect(aliasesMatchWrites).toEqual([true, true]);
   expect(editableCreateField).toBe("editable");
   expect(editableUpdateField).toBe("editable");

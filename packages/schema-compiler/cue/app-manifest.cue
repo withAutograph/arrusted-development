@@ -34,6 +34,8 @@ package schema
 	"text_list" |
 	"known_aliases" |
 	"json" |
+	"pdf" |
+	"markdown" |
 	"enum" |
 	"iso_country" |
 	"iso_currency" |

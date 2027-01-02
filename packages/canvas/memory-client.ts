@@ -1,3 +1,4 @@
+import { wireValueType } from "../contracts";
 import { todayEffectiveDate } from "@autograph/generated-app-runtime/calendar";
 // The browser-safe decoder: `/data` pulls node:crypto for server writes.
 import { decodeWorkResult } from "@autograph/generated-app-runtime/work-sessions";
@@ -176,13 +177,6 @@ function sameValue(a: FieldValue | null, b: FieldValue | null): boolean {
     );
   return false;
 }
-const wireType = (field: DataField) =>
-  field.type === "iso_country" || field.type === "iso_currency"
-    ? "text"
-    : field.type === "known_aliases"
-      ? "text_list"
-      : field.type;
-
 /** Decimal strings added exactly. */
 function sumDecimals(values: readonly string[]): string {
   const scale = Math.max(0, ...values.map((v) => v.split(".")[1]?.length ?? 0));
@@ -349,7 +343,7 @@ export function createMemoryCanvasClient(options: {
       const field = fieldOf(model(change.model_id), change.field_id);
       if (field === undefined || field.readOnly || "expression" in field)
         fail("contract_validation_failed", "unsupported staged field");
-      if (change.value !== null && change.value.type !== wireType(field!))
+      if (change.value !== null && change.value.type !== wireValueType(field!.type))
         fail("contract_validation_failed", "Invalid staged value");
       const record = rows.get(change.model_id)?.get(change.record_id);
       if (record === undefined || record.gone)

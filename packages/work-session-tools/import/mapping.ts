@@ -526,7 +526,9 @@ export function applyImportMapping(input: {
       if (rawText === "") continue;
 
       let finalValue: unknown =
-        typeof rawCell === "string" && field.type !== "text" ? rawText : rawCell;
+        typeof rawCell === "string" && field.type !== "text" && field.type !== "markdown"
+          ? rawText
+          : rawCell;
 
       if (field.type === "enum" && (field.option_set?.length ?? 0) > 0) {
         const resolved = resolveEnumCell(field, rawText, input.mapping.enumValues?.[field.id]);

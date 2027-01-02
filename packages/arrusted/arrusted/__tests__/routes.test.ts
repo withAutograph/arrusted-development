@@ -417,6 +417,37 @@ describe("createAppRoutes & gridSchema", () => {
     try {
       const routes = createAppRoutes(config);
       await verify(routes, ["name", "domain"]);
+      const company = sampleDefinition.models[0]!;
+      const model = {
+        ...company,
+        fields: [
+          ...company.fields,
+          ...["pdf", "markdown"].map((type) => ({
+            type,
+            id: type,
+            name: type,
+            required: false,
+            readOnly: false,
+          })),
+        ],
+      };
+      const definition = { ...sampleDefinition, models: [model] };
+      const docs = {
+        ...config,
+        definition,
+        grants: [
+          { ...config.grants[0]!, read_fields: ["$id", "name", "markdown"] },
+          { ...config.grants[1]!, read_fields: ["$id", "pdf"] },
+        ],
+      };
+      await verify(createAppRoutes(docs), ["name", "pdf", "markdown"]);
+      await verify(createAppRoutes({ ...docs, role: "names" }), ["name", "markdown"]);
+      const pdf = { key: "invoice/1", filename: "one.pdf", sizeBytes: 10, sha256: "a".repeat(64) };
+      const row = { id: "1", pdf, markdown: "**Hello**" };
+      expect(toVisibleRecord(definition, model, row, "2026-01-01").values).toEqual({
+        pdf: { type: "json", value: pdf },
+        markdown: { type: "text", value: row.markdown },
+      });
       const limited = createAppRoutes({ ...config, role: "names" });
       await verify(limited, ["name"]);
       const scoped = {

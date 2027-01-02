@@ -440,7 +440,7 @@ declare
   alias_index integer;
   allowed_field_types text[] := array[
     'text', 'number', 'bool', 'date', 'datetime', 'relation', 'text_list',
-    'known_aliases', 'json', 'enum', 'iso_country', 'iso_currency', 'money_rate'
+    'known_aliases', 'json', 'pdf', 'markdown', 'enum', 'iso_country', 'iso_currency', 'money_rate'
   ];
   allowed_custom_types text[] := array[
     'text', 'number', 'bool', 'date', 'datetime', 'relation', 'text_list', 'enum', 'money_rate'

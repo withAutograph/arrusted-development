@@ -129,6 +129,17 @@ export function formatField(
     case "enum":
       return field.option_set?.find((option) => option.id === value.value)?.label ?? value.value;
     case "json":
+      if (
+        field.type === "pdf" &&
+        value.value &&
+        typeof value.value === "object" &&
+        "filename" in value.value &&
+        typeof value.value.filename === "string" &&
+        "sha256" in value.value &&
+        typeof value.value.sha256 === "string"
+      ) {
+        return `${value.value.filename} · ${value.value.sha256.slice(0, 8)}`;
+      }
       try {
         return JSON.stringify(value.value);
       } catch {

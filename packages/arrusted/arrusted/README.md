@@ -123,6 +123,19 @@ manifest: #AppManifest & {
 
 Store a one-off amount as a `number` with a separate `iso_currency` field, as above. Use `money_rate` for an amount per period, such as a salary. When you sum one-off amounts, group by currency and read each group. The overall total adds different currencies together.
 
+For an incoming message with a single attachment, add these fields to a model.
+
+```cue
+{id: "body", label: "Message", type: "markdown"},
+{id: "attachment", label: "Attachment", type: "pdf"},
+```
+
+The generated client accepts the Markdown string and a `PdfValue` from
+`arrusted/data`. Assign a new reference to replace the file or set an optional
+attachment to `null` to clear it. Earlier versions retain their original
+references. The grid displays these fields read-only. For editing and storage
+see [Incoming messages and PDFs](#incoming-messages-and-pdfs).
+
 For records with the same title, add `identifying_fields: ["site_code", "code"]`
 beside `display_field_id` in the model. Use active scalar fields such as text
 or enum values. Canvas, Review, Explore and pickers can then show
