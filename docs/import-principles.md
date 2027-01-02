@@ -109,7 +109,10 @@ shipped with the starter. See the [executable PostgreSQL example](../packages/wo
 
 A source date is a business field until the mapping explicitly names an
 `effectiveStartColumn`. That setting dates each write, including updates.
-Blank dates fall back to `asOf`. A missing mapped column requires remapping.
+A blank mapped date holds the row unless the mapping explicitly opts into
+`useImportDateForBlanks: true`. This replaces the implicit fallback to
+`asOf`. An invalid date always needs correction. A missing mapped column
+requires remapping.
 A single column may serve both purposes. Direct callers can specify
 `RecordImportRow.effectiveStart` in YYYY-MM-DD format.
 
@@ -118,3 +121,31 @@ row's effective date. Freeze those dates with the reviewed values and targets.
 An unresolved relationship never changes a related record's timeline. Submit
 multiple versions of one record in separate batches, preferably oldest first. The kernel
 still derives end dates.
+
+### Preview a mixed file
+
+Use app conventions first. An agent can propose a prepared date column and
+explain its choices. For example, in a roster use the start date for a hire,
+the exit date for a departure and the selected reporting date for routine
+changes. Show the proposed rules to the person before submission. A missing
+employee is never an instruction to delete. Ask about an unknown former
+employee instead of inventing their employment history.
+
+For an event feed, identify transactions by a stable source key. Check for
+moved event dates and reused keys before importing. A lookup on the new date
+alone cannot prove the identity of an older transaction. Hold ambiguous rows.
+For a correction on the same date, show the changed values.
+
+Use `changeLabelColumn` and `dateSourceColumn` for optional descriptive
+headers such as “Hire” and “Start date”. These are preview hints. They never
+select an operation, authorize a write or set an effective date. The person
+can edit a date in the table and preview again. Report counts from the latest
+successful preview only. Keep uploaded values out of model context.
+
+Use `preview.previewRows` to display
+the whole comparison and `preview.writeRowNumbers` to locate the actual
+writes in the submitted source. `preview.input` contains only the frozen
+writes. When the count is zero, skip Save. A new delivery using
+`importRecords` can return `status: "unchanged"` without a receipt. This
+is not proof that a previous request succeeded. Replay the original frozen
+request to recover a lost receipt.

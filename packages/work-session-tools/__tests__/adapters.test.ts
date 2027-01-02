@@ -552,15 +552,24 @@ test("MCP: the canvas resource and open_canvas, standing alone as text", async (
     expect(importer?._meta).toMatchObject({ ui: { resourceUri: CANVAS_RESOURCE_URI } });
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-01-01T02:00:00Z"));
+    const rows = [{ Owner: "Ada", Date: "", Change: "New owner", Source: "Roster" }];
+    const mapping = {
+      columns: { Owner: "owner" },
+      effectiveStartColumn: "Date",
+      useImportDateForBlanks: true,
+      changeLabelColumn: "Change",
+      dateSourceColumn: "Source",
+    };
     const preview = await client.callTool({
       name: "open_importer",
-      arguments: { model: "item", rows: [{ Owner: "Ada" }] },
+      arguments: { model: "item", rows, mapping },
     });
     expect(preview.isError).toBeFalsy();
     expect(preview.structuredContent).toMatchObject({
       mode: "import",
       as_of: "2025-12-31",
-      rows: [{ Owner: "Ada" }],
+      rows,
+      mapping: { model: "item", ...mapping },
       save_mode: "draft",
     });
     const largeRows = Array.from({ length: 501 }, (_, i) => ({ Owner: String(i) }));

@@ -427,6 +427,7 @@ function FrameImporter(props: {
             `Imported ${result.count} ${result.count === 1 ? "row" : "rows"} into ${model.name} (${effectiveMode})${suffix}.`,
           );
         }}
+        onPreviewSummary={context.preview}
         onLockChange={setLocked}
         onPreview={async (
           payload: DataImporterPreviewPayload,

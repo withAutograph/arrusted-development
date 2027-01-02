@@ -359,6 +359,7 @@ describe("arrusted/import/server previewMappedImport", () => {
       columns: { Name: "full_name", Email: "email", Company: "company" },
       relationLookup: { company: "name" },
       effectiveStartColumn: "Effective",
+      useImportDateForBlanks: true,
     };
     const dateInput = {
       mapping: dateMapping,
@@ -396,21 +397,33 @@ describe("arrusted/import/server previewMappedImport", () => {
         field.id === "company" ? { ...field, is_unique: true } : field,
       ),
     };
-    const invalid = await previewMappedImport(
-      { ...testDefinition, models: [companyModel, byCompany] },
-      context,
-      {
-        ...dateInput,
-        mapping: { ...dateMapping, matchBy: "company" },
-        rows: [{ ...dateInput.rows[0]!, Effective: "2026-02-29" }],
-      },
-    );
-    expect(invalid).toMatchObject({
-      ok: false,
-      transform: {
-        issues: [{ code: "invalid_effective_start", row: 1, fieldId: "$effectiveStart" }],
-      },
-    });
+    const invalidDates = [
+      { date: "2026-02-29", useImportDateForBlanks: true },
+      { date: " ", useImportDateForBlanks: false },
+    ];
+    for (const { date, useImportDateForBlanks } of invalidDates) {
+      dbCall.mockClear();
+      const invalid = await previewMappedImport(
+        { ...testDefinition, models: [companyModel, byCompany] },
+        context,
+        {
+          ...dateInput,
+          mapping: {
+            ...dateMapping,
+            matchBy: "company",
+            useImportDateForBlanks,
+          },
+          rows: [{ ...dateInput.rows[0]!, Effective: date }],
+        },
+      );
+      expect(invalid).toMatchObject({
+        ok: false,
+        transform: {
+          issues: [{ code: "invalid_effective_start", row: 1, fieldId: "$effectiveStart" }],
+        },
+      });
+      expect(dbCall).not.toHaveBeenCalled();
+    }
   });
 
   it("rejects a match key shared by a ready row and a row with a missing relation", async () => {
@@ -561,18 +574,34 @@ describe("arrusted/import/server previewMappedImport", () => {
     };
 
     const explicitReqId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    const imported = await importRecords(testDefinition, context, {
+    const savedMapping: ImportMapping = {
+      model: "contact",
+      columns: { Name: "full_name", Email: "email", IgnoredMeta: "" },
+      matchBy: "email",
+      effectiveStartColumn: "Date",
+      useImportDateForBlanks: true,
+      changeLabelColumn: "Change",
+      dateSourceColumn: "Source",
+    };
+    const batch = {
       table: "contact",
       source: "stripe_customers",
-      records: [{ Name: "Ada", Email: "ada@acme.io", IgnoredMeta: "x", Date: "2026-08-11" }],
-      mapping: {
-        model: "contact",
-        columns: { Name: "full_name", Email: "email", IgnoredMeta: "" },
-        matchBy: "email",
-        effectiveStartColumn: "Date",
-      },
+      records: [
+        {
+          Name: "Ada",
+          Email: "ada@acme.io",
+          IgnoredMeta: "x",
+          Date: "",
+          Change: "Hire",
+          Source: "Roster",
+        },
+      ],
       asOf: "2026-12-17",
       requestId: explicitReqId,
+    };
+    const imported = await importRecords(testDefinition, context, {
+      ...batch,
+      mapping: JSON.parse(JSON.stringify(savedMapping)),
     });
     expect(imported).toMatchObject({
       status: "imported",
@@ -585,6 +614,18 @@ describe("arrusted/import/server previewMappedImport", () => {
     });
 
     dbCall.mockClear();
+    const held = await importRecords(testDefinition, context, {
+      ...batch,
+      mapping: { ...savedMapping, useImportDateForBlanks: undefined },
+    });
+    expect(held).toMatchObject({
+      status: "needs_mapping",
+      issues: [{ code: "invalid_effective_start", row: 1, column: "Date" }],
+      rowNumbers: [1],
+      unmappedColumns: [],
+    });
+    expect(dbCall).not.toHaveBeenCalled();
+
     const invalidDate = await importRecords(testDefinition, context, {
       table: "contact",
       source: "stripe_customers",
@@ -818,7 +859,7 @@ describe("arrusted/import/server previewMappedImport", () => {
       expect(JSON.stringify(blankRequired)).not.toContain("blank-name");
     }
 
-    // 6. Existing-record partial update via matchBy succeeds when a mapped required column is absent.
+    // 6. A key-only match omits the required field and produces no write.
     const existingRecordId = "11111111-1111-4111-8111-111111111111";
     let version: string | undefined = "11111111-1111-4111-8111-111111111112";
     const partialDbCall = vi.fn(async (op: string) => {
@@ -858,9 +899,10 @@ describe("arrusted/import/server previewMappedImport", () => {
         asOf: "2026-12-17",
       });
     expect(await sendPartial()).toMatchObject({
-      status: "imported",
-      count: 1,
+      status: "unchanged",
+      count: 0,
     });
+    expect(partialDbCall.mock.calls.some(([op]) => op === "kernel_apply_change_set")).toBe(false);
 
     version = undefined;
     await expect(sendPartial()).rejects.toThrow(/cannot read the record version/);

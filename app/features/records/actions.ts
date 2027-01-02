@@ -167,7 +167,8 @@ export async function previewMappedCsvRecords(
       return {
         ok: true as const,
         schemaRevisionId: result.preview.schemaRevisionId,
-        rows: result.preview.input.rows,
+        rows: result.preview.previewRows,
+        writeRowNumbers: result.preview.writeRowNumbers,
         frozenInput: result.preview.input,
         ...(result.resolvedLabels ? { resolvedLabels: result.resolvedLabels } : {}),
         ...(result.resolvedLabelsByDate

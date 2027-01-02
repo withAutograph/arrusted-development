@@ -1,4 +1,6 @@
+import { KernelFailure, type KernelFailureEnvelope } from "../kernel-client/postgres";
 import { isPdfValue } from "../generated-app-runtime/pdf";
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import type {
   DataContext,
@@ -8,7 +10,12 @@ import type {
 } from "@autograph/generated-app-runtime/data";
 import type { FieldValue, RowVersionWrite } from "../contracts/index";
 import { ImportRowError, isValidIsoDate } from "./import/mapping";
-import { batchMatchKey, readExactMatches, readUniqueMatches } from "./import/matches";
+import {
+  normalizePlainDecimal,
+  batchMatchKey,
+  readExactMatches,
+  readUniqueMatches,
+} from "./import/matches";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
 
 type WorkspaceRow = {
@@ -276,17 +283,109 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
   };
 }
 
-/** Member write composition. The host supplies authority; the kernel enforces the actor boundary. */
+type ImportBaseline = {
+  record_id: string;
+  version_id?: string;
+  values?: Record<string, FieldValue>;
+};
+
+export type ComparedImportRow = RecordImportRow & {
+  /** Empty only when every supplied value matched its readable baseline. */
+  changedFields?: string[];
+  previousValues?: Record<string, unknown>;
+};
+
+function sameCell(before: FieldValue | undefined, after: FieldValue | undefined) {
+  if (before?.type === "number" && after?.type === "number") {
+    const number = normalizePlainDecimal(before.value);
+    if (number !== null) return number === normalizePlainDecimal(after.value);
+  }
+  return isDeepStrictEqual(before, after);
+}
+
+function compareImportRow(
+  row: RecordImportRow,
+  write: RowVersionWrite,
+  baseline: ImportBaseline,
+): ComparedImportRow {
+  const previousValues: Record<string, unknown> = Object.create(null);
+  const changedFields: string[] = [];
+  for (const field of Object.keys(row.values)) {
+    const before = baseline.values?.[field];
+    const after = write.values?.[field];
+    if (sameCell(before, after)) continue;
+    changedFields.push(field);
+    // Never send storage keys or raw IDs as a previous display label.
+    if (
+      before &&
+      before.type !== "relation" &&
+      before.type !== "relation_list" &&
+      before.type !== "json"
+    )
+      previousValues[field] = before.value;
+  }
+  // Server Actions require plain objects even when no fields changed.
+  return { ...row, changedFields, previousValues: { ...previousValues } };
+}
+
+// Kernel detail paths index the actual writes, not the original mapped rows.
+// The packed host may have a different copy of the KernelFailure class.
+function previewFailure(error: unknown, rows: readonly number[]) {
+  if (!(error instanceof Error) || !("envelope" in error)) return error;
+  const envelope = error.envelope as KernelFailureEnvelope;
+  if (!Array.isArray(envelope?.details)) return error;
+  const details = envelope.details.map((detail) => {
+    const match = /^writes\[(\d+)\]/u.exec(detail.path ?? "");
+    const source = match && rows[Number(match[1])];
+    return source
+      ? { ...detail, path: "writes[" + (source - 1) + "]" + detail.path.slice(match[0].length) }
+      : detail;
+  });
+  return new KernelFailure({ ...envelope, details });
+}
+
+type ImportOptions = {
+  preview?: boolean;
+  mode?: "mainline" | "draft";
+  schemaRevisionId?: string;
+  changeTypeId?: string;
+};
+
+/** Plain writes and their dry runs always retain their exact input. */
 export async function applyRecordImport(
   definition: DataDefinition,
   context: DataContext,
   input: RecordImport,
-  options: {
-    preview?: boolean;
-    mode?: "mainline" | "draft";
-    schemaRevisionId?: string;
-    changeTypeId?: string;
-  } = {},
+  options: ImportOptions = {},
+) {
+  const {
+    changeSetId,
+    schemaRevisionId,
+    count,
+    input: resolved,
+  } = await runRecordImport(definition, context, input, options);
+  if (changeSetId === undefined) throw new Error("Missing import receipt.");
+  return { changeSetId, schemaRevisionId, count, input: resolved };
+}
+
+export function previewComparedImport(
+  definition: DataDefinition,
+  context: DataContext,
+  input: RecordImport,
+  options: Pick<ImportOptions, "mode" | "changeTypeId">,
+) {
+  return runRecordImport(definition, context, input, {
+    ...options,
+    preview: true,
+    compareChanges: true,
+  });
+}
+
+async function runRecordImport(
+  definition: DataDefinition,
+  context: DataContext,
+  input: RecordImport,
+  options: ImportOptions & { compareChanges?: boolean },
 ) {
   const {
     model,
@@ -413,7 +512,17 @@ export async function applyRecordImport(
     // Match first. A narrower $version grant must not hide an update and
     // turn it into a create. Read the key with its version so a rename during
     // preview cannot pair an old key with a new version.
+    const previewRows: ComparedImportRow[] = [...resolvedRows];
     if (options.preview) {
+      const compare = options.compareChanges === true;
+      const projection = (indices: number[]) =>
+        compare ? [...new Set(indices.flatMap((i) => Object.keys(resolvedRows[i]!.values)))] : [];
+      function retainBaseline(index: number, row: ImportBaseline) {
+        resolvedRows[index]!.ifVersion = row.version_id!;
+        writes[index]!.expected_version_id = row.version_id!;
+        if (compare)
+          previewRows[index] = compareImportRow(resolvedRows[index]!, writes[index]!, row);
+      }
       const pending = resolvedRows.flatMap((row, index) =>
         row.recordId && !row.ifVersion
           ? [{ id: row.recordId, index, date: writes[index]!.effective_start }]
@@ -430,24 +539,30 @@ export async function applyRecordImport(
               value: matchFilterValue(field, writes[item.index]!.values?.[field.id]),
             },
           ],
-          select: ["$id", "$version"],
+          select: ["$id", "$version", ...projection([item.index])],
           limit: 1,
-        })) as { record_id: string; version_id?: string }[];
+        })) as ImportBaseline[];
         const row = versions.find((entry) => entry.record_id === item.id);
         if (!row?.version_id || !uuidPattern.test(row.version_id))
           throw new ImportVersionUnavailable(
             `Row ${item.index + 1}: cannot read the record version on this date. Check access and preview again.`,
           );
-        resolvedRows[item.index]!.ifVersion = row.version_id;
-        writes[item.index]!.expected_version_id = row.version_id;
+        retainBaseline(item.index, row);
       };
       const readVersionPage = async (date: string, batch: typeof pending, field?: DataField) => {
         const versions = (await db.call("kernel_data_query", {
           ...queryAt(date),
           where: [{ field: "$id", op: "in", value: batch.map(({ id }) => id) }],
-          select: ["$id", "$version", ...(field ? [field.id] : [])],
+          select: [
+            "$id",
+            "$version",
+            ...new Set([
+              ...(field ? [field.id] : []),
+              ...projection(batch.map((item) => item.index)),
+            ]),
+          ],
           limit: batch.length,
-        })) as { record_id: string; version_id?: string; values?: Record<string, FieldValue> }[];
+        })) as ImportBaseline[];
         const byId = new Map(versions.map((row) => [row.record_id, row]));
         for (const item of batch) {
           const { id, index } = item;
@@ -473,8 +588,7 @@ export async function applyRecordImport(
                 `Row ${index + 1}: the match key changed. Preview the rows again.`,
               );
           }
-          resolvedRows[index]!.ifVersion = row.version_id;
-          writes[index]!.expected_version_id = row.version_id;
+          retainBaseline(index, row);
         }
       };
       // The kernel accepts at most 100 IDs per read. Only reads are paged.
@@ -507,7 +621,16 @@ export async function applyRecordImport(
       }
     }
     const { matchBy: _resolvedMatchBy, ...frozenInput } = preparedInput;
-    const enrichedInput: RecordImport = { ...frozenInput, rows: resolvedRows };
+    const writeRowNumbers = previewRows.flatMap((row, i) =>
+      row.changedFields?.length === 0 ? [] : [i + 1],
+    );
+    const enrichedInput: RecordImport = {
+      ...frozenInput,
+      rows: writeRowNumbers.map((n) => resolvedRows[n - 1]!),
+    };
+    // New record IDs depend on row position. Validate exactly the filtered request Save will replay.
+    if (writeRowNumbers.length && writeRowNumbers.length !== resolvedRows.length)
+      writes = prepareRecordImport(definition, enrichedInput).writes;
     if (options.preview) assertRecordImportByteLimit(enrichedInput);
     const request = {
       schema_revision_id: schemaRevisionId,
@@ -521,14 +644,25 @@ export async function applyRecordImport(
       idempotency_key: input.requestId,
       writes,
     };
-    const result = (await db.call(
-      options.preview ? "kernel_validate_change_set_dry_run" : "kernel_apply_change_set",
-      request,
-    )) as { id: number };
+    let result: { id: number } | undefined;
+    if (writeRowNumbers.length) {
+      try {
+        result = (await db.call(
+          options.preview ? "kernel_validate_change_set_dry_run" : "kernel_apply_change_set",
+          request,
+        )) as { id: number };
+      } catch (error) {
+        if (options.preview && writeRowNumbers.length !== resolvedRows.length)
+          throw previewFailure(error, writeRowNumbers);
+        throw error;
+      }
+    }
     return {
-      changeSetId: result.id,
+      changeSetId: result?.id,
       schemaRevisionId,
-      count: writes.length,
+      count: writeRowNumbers.length,
+      previewRows,
+      writeRowNumbers,
       input: enrichedInput,
     };
   });

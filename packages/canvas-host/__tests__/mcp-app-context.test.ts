@@ -63,6 +63,21 @@ function timers() {
 }
 
 describe("model context", () => {
+  test("reports only the current import counts and invalidates them on edit and reset", () => {
+    const clock = timers();
+    const context = createModelContext({ definition, send: async () => {}, ...clock });
+    context.preview("3 new, 1 updated, 2 unchanged, 0 left out");
+    expect(context.current().structuredContent.importPreview).toContain("2 unchanged");
+    expect(context.current().content[0]?.text).toContain("not saved");
+    context.preview(null);
+    expect(context.current().structuredContent).not.toHaveProperty("importPreview");
+    expect(JSON.stringify(context.current())).not.toContain("unchanged");
+    context.preview("1 new");
+    context.reset();
+    expect(clock.pending).toHaveLength(0);
+    expect(context.current().structuredContent).not.toHaveProperty("importPreview");
+  });
+
   test("sends the selection and actions once, 300 ms after the last change", async () => {
     const sent: unknown[] = [];
     const clock = timers();

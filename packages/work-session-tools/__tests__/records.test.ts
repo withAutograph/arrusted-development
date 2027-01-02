@@ -34,6 +34,53 @@ const uniqueDefinition = {
 };
 
 describe("record entry and mapped CSV use the ordinary write contract", () => {
+  test("mapped effective dates require a choice for blank cells", () => {
+    const model = definition.models[0];
+    const datedInput = {
+      model,
+      asOf: input.asOf,
+      rows: [
+        { Owner: "Ada", Date: " 2026-11-01 ", Change: "Hire", Source: "Roster" },
+        { Owner: "Grace", Date: " " },
+        { Owner: "Mary", Date: null },
+        { Owner: "Alice" },
+      ],
+    };
+    const mapping = {
+      model: model.id,
+      columns: { Owner: "owner" },
+      effectiveStartColumn: "Date",
+      changeLabelColumn: "Change",
+      dateSourceColumn: "Source",
+    };
+    const held = applyImportMapping({ ...datedInput, mapping });
+    expect(held.issues.map(({ code, row }) => [code, row])).toEqual([
+      ["invalid_effective_start", 2],
+      ["invalid_effective_start", 3],
+      ["invalid_effective_start", 4],
+    ]);
+
+    const withFallback = applyImportMapping({
+      ...datedInput,
+      mapping: { ...mapping, useImportDateForBlanks: true },
+    });
+    expect(withFallback.issues).toEqual([]);
+    expect(withFallback.rows[0]).toEqual({
+      values: { owner: "Ada" },
+      effectiveStart: "2026-11-01",
+    });
+    const { writes } = prepareRecordImport(definition, {
+      ...input,
+      rows: withFallback.rows,
+    });
+    expect(writes.map((write) => write.effective_start)).toEqual([
+      "2026-11-01",
+      input.asOf,
+      input.asOf,
+      input.asOf,
+    ]);
+  });
+
   test("document entry preserves whitespace and only explicit null clears a PDF", () => {
     const model = {
       ...definition.models[0]!,

@@ -75,7 +75,9 @@ const result = await importRecords(definition, context, {
 
 When logging the one-off result in `sync_log`, include `run_key`, `source`, `target_model`, `ran_at` and `status` in every entry.
 
+- **Dates** — Prepare one confirmed date per row in `effectiveStartColumn`. A blank needs explicit `useImportDateForBlanks` or correction. Flag ambiguous identities, repeated keys and moved event dates. Never infer a deletion from absence.
 - **Imported** — Set `status: "imported"`, `record_count: result.count` and `change_set_id: String(result.changeSetId)`. Check `result.mode` for the original destination. A `draft` was submitted for review. If `connection.last_synced_at` tracks published data, advance it only for `mainline` or confirmed approval.
+- **Unchanged** — No new writes or receipt. Never use a new preview to infer the outcome of an earlier delivery.
 - **Needs mapping** — Pause the batch. Set `status: "needs_mapping"` and write only the returned diagnostics to `drift_json`. Keep the original data in the host's access-controlled source or delivery store. Before acknowledging a non-replayable webhook, persist the full batch there, including `records`, `asOf`, `mode`, `requestId` and any change type and run ID. Diagnostics alone cannot resume the batch.
 - **Thrown errors** — Set `status: "error"` and record a safe summary in `error_message`. Omit raw input.
 

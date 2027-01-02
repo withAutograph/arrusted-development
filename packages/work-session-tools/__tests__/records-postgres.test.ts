@@ -541,6 +541,13 @@ test("a readable match with a hidden version is never reclassified as a create",
   };
   await applyRecordImport(scoped.definition, context, input);
   const recordId = prepareRecordImport(scoped.definition, input).writes[0]!.new_record_id!;
+  await expect(
+    previewMappedImport(scoped.definition, context, {
+      mapping: { model: "item", columns: { Code: "code", Owner: "owner" }, matchBy: "code" },
+      rows: [{ Code: "unique", Owner: "a colleague" }],
+      asOf: input.asOf,
+    }),
+  ).rejects.toThrow(/access|authorized|authorization/i);
   for (const match of [true, false]) {
     await expect(
       applyRecordImport(
@@ -728,6 +735,7 @@ test("a mapped mixed-date import resolves historical keys and commits atomically
         columns: { Code: "code", Owner: "owner", Score: "score" },
         matchBy: "code",
         effectiveStartColumn: "Event date",
+        useImportDateForBlanks: true,
       },
       asOf,
       rows: [
@@ -764,3 +772,123 @@ test("a mapped mixed-date import resolves historical keys and commits atomically
   expect(await list(historicalDate, newCode)).toEqual([]);
   expect(await list(asOf, newCode)).toMatchObject([{ score: "4" }]);
 });
+
+test("mapped preview compares at each row date, omits no-ops and saves exactly the remaining rows", async () => {
+  const context = human(app);
+  const asOf = "2027-04-10";
+  const a = randomUUID(),
+    b = randomUUID(),
+    c = randomUUID();
+  await applyRecordImport(app.definition, context, {
+    model: "item",
+    asOf: "2027-02-01",
+    requestId: randomUUID(),
+    rows: [a, b].map((code) => ({ values: { code, owner: "Lee", score: "10" } })),
+  });
+  const mapping = {
+    model: "item",
+    columns: { Code: "code", Owner: "owner", Score: "score" },
+    matchBy: "code",
+    effectiveStartColumn: "Date",
+  };
+  const rows = [
+    { Code: a, Owner: "Lee", Score: "10.00", Date: "2027-03-01" },
+    { Code: b, Owner: "Lee", Score: "15", Date: "2027-03-02" },
+    { Code: c, Owner: "Kim", Score: "9", Date: "2027-03-03" },
+  ];
+  const result = await previewMappedImport(app.definition, context, { mapping, asOf, rows });
+  if (!result.ok) throw new Error(JSON.stringify(result.transform.issues));
+  const { preview } = result;
+  const invalid: DataContext = {
+    ...context,
+    transaction: (run) =>
+      context.transaction((db) =>
+        run({
+          ...db,
+          call: (operation, request) => {
+            if (operation === "kernel_validate_change_set_dry_run")
+              throw Object.assign(new Error("invalid"), {
+                envelope: {
+                  code: "contract_validation_failed",
+                  message: "invalid",
+                  details: [
+                    { code: "invalid", message: "invalid", path: "writes[0].values.score" },
+                  ],
+                },
+              });
+            return db.call(operation, request);
+          },
+        }),
+      ),
+  };
+  await expect(
+    previewMappedImport(app.definition, invalid, { mapping, asOf, rows }),
+  ).rejects.toMatchObject({ envelope: { details: [{ path: "writes[1].values.score" }] } });
+  expect(preview.writeRowNumbers).toEqual([2, 3]);
+  expect(preview.previewRows[0]).toMatchObject({ changedFields: [], previousValues: {} });
+  for (const row of preview.previewRows.slice(0, 2)) {
+    expect(Object.getPrototypeOf(row.previousValues!)).toBe(Object.prototype);
+  }
+  expect(preview.previewRows[1]).toMatchObject({
+    changedFields: ["score"],
+    previousValues: { score: "10" },
+  });
+  expect(preview.input.rows.map((row) => row.effectiveStart)).toEqual(["2027-03-02", "2027-03-03"]);
+  expect(preview.input.rows[0]!.ifVersion).toBeTruthy();
+  expect(preview.input.rows[0]).not.toHaveProperty("previousValues");
+  const save = () =>
+    applyRecordImport(app.definition, context, preview.input, {
+      schemaRevisionId: preview.schemaRevisionId,
+    });
+  const receipt = await save();
+  expect(receipt.count).toBe(2);
+  expect(await save()).toEqual(receipt);
+  const again = await previewMappedImport(app.definition, context, { mapping, asOf, rows });
+  expect(again).toMatchObject({
+    ok: true,
+    preview: { count: 0, writeRowNumbers: [], input: { rows: [] } },
+  });
+  // A connector null is an omission. Only an explicit typed update clears the field.
+  const omitted = await previewMappedImport(app.definition, context, {
+    mapping,
+    asOf,
+    rows: [{ ...rows[1]!, Score: null }],
+  });
+  expect(omitted).toMatchObject({ ok: true, preview: { count: 0 } });
+  const clear = await applyRecordImport(
+    app.definition,
+    context,
+    {
+      model: "item",
+      asOf,
+      requestId: randomUUID(),
+      rows: [{ recordId: preview.input.rows[0]!.recordId, values: { score: null } }],
+    },
+    { preview: true },
+  );
+  expect(clear.input.rows[0]!.values).toEqual({ score: null });
+  await applyRecordImport(app.definition, context, clear.input, {
+    schemaRevisionId: clear.schemaRevisionId,
+  });
+  const afterClear = await previewMappedImport(app.definition, context, {
+    mapping,
+    asOf,
+    rows: [{ ...rows[1]!, Date: asOf }],
+  });
+  expect(afterClear).toMatchObject({
+    ok: true,
+    preview: {
+      count: 1,
+      previewRows: [{ changedFields: ["score"], previousValues: {} }],
+    },
+  });
+  const earlier = await previewMappedImport(app.definition, context, {
+    mapping,
+    asOf,
+    rows: [{ ...rows[1]!, Date: "2027-02-14" }],
+  });
+  expect(earlier).toMatchObject({
+    ok: true,
+    preview: { count: 1, previewRows: [{ previousValues: { score: "10" } }] },
+  });
+}, 60_000);

@@ -208,6 +208,7 @@ export function createModelContext(input: {
     input.clearTimeout ??
     ((handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>));
   let sessionTitle: string | null = null;
+  let importPreview: string | null = null;
   let selection: CanvasSelection | null = null;
   const actions: CanvasAction[] = [];
   let timer: unknown;
@@ -222,6 +223,7 @@ export function createModelContext(input: {
     const lines = [
       `The person is working in the canvas${sessionTitle === null ? "" : ` "${sessionTitle}"`} in this chat, as themselves.`,
       describe.selection(selection),
+      ...(importPreview ? [`Current import preview (not saved): ${importPreview}.`] : []),
       ...(actions.length === 0
         ? []
         : [
@@ -234,11 +236,18 @@ export function createModelContext(input: {
       structuredContent: {
         // Counts and column headers only: describe_workspace names the records.
         selection: selection === null ? null : describe.selectionSummary(selection),
+        ...(importPreview ? { importPreview } : {}),
         actions: actions.map(({ action, sentence, at }) => ({ action, sentence, at })),
       },
     };
   };
   return {
+    // Preview is replaceable context, never an action or a record of stale counts.
+    preview(summary: string | null) {
+      if (summary === importPreview) return;
+      importPreview = summary;
+      schedule();
+    },
     session(title: string) {
       sessionTitle = title;
     },
@@ -257,6 +266,7 @@ export function createModelContext(input: {
       if (timer !== undefined) cancel(timer);
       timer = undefined;
       selection = null;
+      importPreview = null;
       actions.length = 0;
     },
     /** For tests: the update the next send would carry. */
