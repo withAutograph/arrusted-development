@@ -424,6 +424,8 @@ fn render_field_type_union(output: &mut String) {
             "text_list",
             "known_aliases",
             "json",
+            "pdf",
+            "markdown",
             "enum",
             "iso_country",
             "iso_currency",
@@ -1641,6 +1643,8 @@ fn assert_contract_shapes() {
             | FieldType::TextList
             | FieldType::KnownAliases
             | FieldType::Json
+            | FieldType::Pdf
+            | FieldType::Markdown
             | FieldType::Enum
             | FieldType::IsoCountry
             | FieldType::IsoCurrency

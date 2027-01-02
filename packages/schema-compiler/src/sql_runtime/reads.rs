@@ -392,7 +392,7 @@ begin
     field_id := field->>'id';
     field_type := field->>'type';
     field_identifier := kernel_read_physical_identifier(field_id);
-    if field_type in ('text', 'iso_country', 'iso_currency') then
+    if field_type in ('text', 'markdown', 'iso_country', 'iso_currency') then
       expression := expression || format(
         ' || case when %1$s.%2$I is null then ''{}''::jsonb else jsonb_build_object(%3$L, jsonb_build_object(''type'', ''text'', ''value'', %1$s.%2$I)) end',
         row_alias, field_identifier, field_id
@@ -427,7 +427,7 @@ begin
         ' || case when %1$s.%2$I is null then ''{}''::jsonb else jsonb_build_object(%3$L, jsonb_build_object(''type'', ''text_list'', ''value'', %1$s.%2$I)) end',
         row_alias, field_identifier, field_id
       );
-    elsif field_type = 'json' then
+    elsif field_type in ('json','pdf') then
       expression := expression || format(
         ' || case when %1$s.%2$I is null then ''{}''::jsonb else jsonb_build_object(%3$L, jsonb_build_object(''type'', ''json'', ''value'', %1$s.%2$I)) end',
         row_alias, field_identifier, field_id

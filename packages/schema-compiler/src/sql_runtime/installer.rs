@@ -2970,7 +2970,7 @@ begin
       expected_column := kernel_admin_bounded_identifier(normalized_field);
       expected_type := case field_value->>'type'
         when 'text' then 'text'
-        when 'iso_country' then 'text'
+        when 'markdown' then 'text' when 'iso_country' then 'text'
         when 'iso_currency' then 'text'
         when 'enum' then 'text'
         when 'number' then 'numeric'
@@ -2980,7 +2980,7 @@ begin
         when 'relation' then 'uuid'
         when 'text_list' then 'text[]'
         when 'known_aliases' then 'text[]'
-        when 'json' then 'jsonb'
+        when 'pdf' then 'jsonb' when 'json' then 'jsonb'
         else null
       end;
       if expected_type is null then

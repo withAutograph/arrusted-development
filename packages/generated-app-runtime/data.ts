@@ -1,3 +1,4 @@
+import { isPdfValue, type PdfValue } from "./pdf";
 import {
   createWorkSessionClient,
   type WorkSessionClient,
@@ -186,19 +187,21 @@ type Value<F extends DataField> = F["type"] extends "bool"
   ? boolean
   : F["type"] extends "json"
     ? unknown
-    : F["type"] extends "money_rate"
-      ? MoneyRateValue
-      : F["type"] extends "relation"
-        ? CanonicalRecordKey
-        : F["type"] extends "relation_list"
-          ? CanonicalRecordKey[]
-          : F["type"] extends "text_list" | "known_aliases"
-            ? string[]
-            : F["type"] extends "enum"
-              ? F extends { option_set: readonly { id: infer E }[] }
-                ? E
-                : string
-              : string;
+    : F["type"] extends "pdf"
+      ? PdfValue
+      : F["type"] extends "money_rate"
+        ? MoneyRateValue
+        : F["type"] extends "relation"
+          ? CanonicalRecordKey
+          : F["type"] extends "relation_list"
+            ? CanonicalRecordKey[]
+            : F["type"] extends "text_list" | "known_aliases"
+              ? string[]
+              : F["type"] extends "enum"
+                ? F extends { option_set: readonly { id: infer E }[] }
+                  ? E
+                  : string
+                : string;
 type ReadValue<F extends DataField> =
   | Value<F>
   | (F extends { lifecycle: "retired" } ? null : F["required"] extends true ? never : null);
@@ -939,13 +942,13 @@ function moneyRatePeriod(value: unknown, fieldName: string): MoneyRatePeriod {
 
 function encode(field: DataField, value: unknown): FieldValue {
   let type = field.type;
-  if (["iso_country", "iso_currency"].includes(type)) type = "text";
+  if (["iso_country", "iso_currency", "markdown"].includes(type)) type = "text";
   if (type === "known_aliases") type = "text_list";
   if (type === "bool") {
     if (typeof value !== "boolean") invalid(field.name);
     return { type: "bool", value };
-  } else if (type === "json") {
-    if (value === undefined) invalid(field.name);
+  } else if (type === "json" || type === "pdf") {
+    if (value === undefined || (type === "pdf" && !isPdfValue(value))) invalid(field.name);
     return { type: "json", value };
   } else if (type === "text_list") {
     if (!Array.isArray(value) || value.some((v) => typeof v !== "string")) invalid(field.name);
@@ -2464,6 +2467,7 @@ export function createDataClient<const D extends DataDefinition>(
         } else if (
           [
             "json",
+            "pdf",
             "money_rate",
             "text_list",
             "known_aliases",

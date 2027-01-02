@@ -181,3 +181,18 @@ describe("format engine", () => {
     testFormatEngine();
   });
 });
+
+it("distinguishes same-named PDF versions without showing their storage keys", () => {
+  const reference = {
+    filename: "Document.pdf",
+    key: "blob/1",
+    sizeBytes: 27,
+    sha256: "a".repeat(64),
+  };
+  const field = { id: "proof", label: "Proof", type: "pdf" } as const;
+  assertEqual(
+    formatField({ type: "json", value: reference }, field),
+    "Document.pdf · aaaaaaaa",
+    "file and digest",
+  );
+});

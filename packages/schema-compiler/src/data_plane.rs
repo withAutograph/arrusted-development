@@ -163,6 +163,8 @@ pub fn compile_with_predecessors(
                     | "datetime"
                     | "bool"
                     | "json"
+                    | "pdf"
+                    | "markdown"
                     | "enum"
                     | "iso_country"
                     | "iso_currency"

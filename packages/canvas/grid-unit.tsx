@@ -973,7 +973,7 @@ export function GridUnit({
           field.id,
           {
             headerName: fieldHeader(field),
-            ...(field.readOnly || field.type === "json" || field.type === "relation_list"
+            ...(field.readOnly || ["json", "pdf", "markdown", "relation_list"].includes(field.type)
               ? { editable: false }
               : {}),
             // An empty money value starts on the default its note shows.

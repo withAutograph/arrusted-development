@@ -2022,9 +2022,32 @@ fn field_value_issue(value: &FieldValue, field: &Field) -> Option<(&'static str,
     ))
 }
 
+/// A PDF field stores an immutable host-owned file reference, never file bytes.
+pub fn valid_pdf_reference(value: &serde_json::Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    object.len() == 4
+        && ["key", "filename"].iter().all(|key| {
+            value[key].as_str().is_some_and(|s| {
+                // Match the generated client's String.trim(), including BOM.
+                s.chars()
+                    .any(|c| c != '\u{feff}' && (!c.is_whitespace() || c == '\u{85}'))
+            })
+        })
+        && value["sizeBytes"]
+            .as_f64()
+            .is_some_and(|n| n.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&n))
+        && value["sha256"].as_str().is_some_and(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+}
+
 fn field_value_matches_type(value: &FieldValue, field: &Field) -> bool {
     match (value, &field.field_type) {
-        (FieldValue::Text(_), FieldType::Text) => true,
+        (FieldValue::Text(_), FieldType::Text | FieldType::Markdown) => true,
         (FieldValue::Text(value), FieldType::IsoCountry) => is_iso_3166_1_alpha_2(value.as_str()),
         (FieldValue::Text(value), FieldType::IsoCurrency) => {
             is_iso_4217_tender_currency(value.as_str())
@@ -2039,6 +2062,7 @@ fn field_value_matches_type(value: &FieldValue, field: &Field) -> bool {
         },
         (FieldValue::TextList(_), FieldType::TextList | FieldType::KnownAliases) => true,
         (FieldValue::Json(_), FieldType::Json) => true,
+        (FieldValue::Json(value), FieldType::Pdf) => valid_pdf_reference(value),
         (FieldValue::Enum(value), FieldType::Enum) => field.option_set.iter().any(|option| {
             option.id == *value && option.lifecycle == SchemaElementLifecycle::Active
         }),

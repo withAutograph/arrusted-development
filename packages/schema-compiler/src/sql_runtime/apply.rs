@@ -486,6 +486,7 @@ begin
           select string_agg(value, ', ' order by ordinal)
           from jsonb_array_elements_text(typed_value->'value') with ordinality item(value,ordinal)
           )
+          when 'pdf' then typed_value#>>'{value,filename}'
           when 'json' then kernel_canonical_json(typed_value->'value')
           when 'money_rate' then
             (typed_value#>>'{value,amount}') || ' ' ||
@@ -1757,6 +1758,8 @@ set search_path from current
 as $kernel_apply$
 declare
   payload jsonb;
+  -- String.trim() in the generated client, independent of database locale.
+  pdf_whitespace constant text := U&'\0009\000a\000b\000c\000d\0020\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000\feff';
   scalar text;
   parsed_number numeric;
   parsed_date date;
@@ -1765,13 +1768,13 @@ begin
   if jsonb_typeof(typed_value) <> 'object'
     or not (typed_value ?& array['type','value'])
     or typed_value - array['type','value'] <> '{}'::jsonb
-    or typed_value->>'type' is distinct from expected_type
+    or typed_value->>'type' is distinct from (case expected_type when 'pdf' then 'json' when 'markdown' then 'text' else expected_type end)
   then
     return false;
   end if;
 
   payload := typed_value->'value';
-  if expected_type in ('text','enum') then
+  if expected_type in ('text','markdown','enum') then
     return jsonb_typeof(payload) = 'string';
   elsif expected_type = 'number' then
     if jsonb_typeof(payload) <> 'string' then return false; end if;
@@ -1809,6 +1812,17 @@ begin
         select 1 from jsonb_array_elements(payload) item(value)
         where jsonb_typeof(value) <> 'string'
       );
+  elsif expected_type = 'pdf' then
+    if jsonb_typeof(payload) <> 'object' then return false; end if;
+    if not (payload ?& array['key','filename','sizeBytes','sha256'])
+      or payload - array['key','filename','sizeBytes','sha256'] <> '{}'::jsonb
+      or jsonb_typeof(payload->'key') <> 'string' or btrim(payload->>'key',pdf_whitespace) = ''
+      or jsonb_typeof(payload->'filename') <> 'string' or btrim(payload->>'filename',pdf_whitespace) = ''
+      or jsonb_typeof(payload->'sizeBytes') <> 'number'
+      or jsonb_typeof(payload->'sha256') <> 'string' or (payload->>'sha256') !~ '^[a-f0-9]{64}$'
+    then return false; end if;
+    parsed_number := (payload->>'sizeBytes')::numeric;
+    return parsed_number between 1 and 9007199254740991 and trunc(parsed_number) = parsed_number;
   elsif expected_type = 'json' then
     return true;
   elsif expected_type = 'relation' then
@@ -2037,7 +2051,7 @@ begin
     if scalar is null or scalar = 'null'::jsonb then
       continue;
     end if;
-    if field_type in ('text', 'iso_country', 'iso_currency') then
+    if field_type in ('text', 'markdown', 'iso_country', 'iso_currency') then
       result := result || jsonb_build_object(field_id, jsonb_build_object('type', 'text', 'value', scalar));
     elsif field_type = 'number' then
       result := result || jsonb_build_object(field_id, jsonb_build_object('type', 'number', 'value', scalar #>> '{}'));
@@ -2053,7 +2067,7 @@ begin
       ));
     elsif field_type in ('text_list', 'known_aliases') then
       result := result || jsonb_build_object(field_id, jsonb_build_object('type', 'text_list', 'value', scalar));
-    elsif field_type = 'json' then
+    elsif field_type in ('json','pdf') then
       result := result || jsonb_build_object(field_id, jsonb_build_object('type', 'json', 'value', scalar));
     elsif field_type = 'enum' then
       result := result || jsonb_build_object(field_id, jsonb_build_object('type', 'enum', 'value', scalar));
@@ -2313,13 +2327,13 @@ begin
     ) values (
       projected_version_id,projected_app_id,projected_customer_id,projected_model_id,
       projected_record_id,field_id,field_type,
-      case when field_type in ('text','iso_country','iso_currency','enum') then typed_value->>'value' end,
+      case when field_type in ('text','markdown','iso_country','iso_currency','enum') then typed_value->>'value' end,
       case when field_type='number' then (typed_value->>'value')::numeric
            when field_type='money_rate' then (typed_value#>>'{value,amount}')::numeric end,
       case when field_type='bool' then (typed_value->>'value')::boolean end,
       case when field_type='date' then (typed_value->>'value')::date end,
       case when field_type='datetime' then (typed_value->>'value')::timestamptz end,
-      case when field_type in ('json','money_rate','relation') then typed_value->'value' end,
+      case when field_type in ('json','pdf','money_rate','relation') then typed_value->'value' end,
       case when field_type in ('text_list','known_aliases')
         then array(select jsonb_array_elements_text(typed_value->'value')) end
     );
@@ -3703,7 +3717,7 @@ begin
         select value into field from jsonb_array_elements(model->'fields') item(value) where value->>'id'=field_id;
         if field is null then perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || field_id,'unknown_write_field','field `' || field_id || '` is not declared on model `' || model_id || '`'); end if;
         if coalesce(field->>'lifecycle','active')<>'active' then perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || field_id,'retired_write_field','field `' || field_id || '` is retired and cannot accept new values'); end if;
-        field_type := field->>'type'; expected_value_type := case when field_type in ('iso_country','iso_currency') then 'text' when field_type='known_aliases' then 'text_list' else field_type end;
+        field_type := field->>'type'; expected_value_type := case when field_type in ('iso_country','iso_currency','markdown') then 'text' when field_type='pdf' then 'json' when field_type='known_aliases' then 'text_list' else field_type end;
         if typed_value->>'type' <> expected_value_type then perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || field_id,'field_value_type_mismatch','field `' || field_id || '` value does not match declared type'); end if;
         if field_type='enum' and not exists(select 1 from jsonb_array_elements(coalesce(field->'option_set','[]'::jsonb)) option(value) where value->>'id'=typed_value->>'value' and coalesce(value->>'lifecycle','active')='active') then perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || field_id,case when exists(select 1 from jsonb_array_elements(coalesce(field->'option_set','[]'::jsonb)) option(value) where value->>'id'=typed_value->>'value' and coalesce(value->>'lifecycle','active')='retired') then 'retired_enum_option' else 'unknown_enum_option' end,'enum option `' || (typed_value->>'value') || '` is not active for field `' || field_id || '`'); end if;
         if field_type='iso_country' and not ((typed_value->>'value')=any(country_codes)) then perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || field_id,'field_value_type_mismatch','field `' || field_id || '` value does not match declared type'); end if;
@@ -4213,14 +4227,14 @@ begin
           insert_values:=insert_values || format(',case when $10 then null else ($13->%1$L->''value''->>''amount'')::numeric end,case when $10 then null else $13->%1$L->''value''->>''currency'' end,case when $10 then null else $13->%1$L->''value''->>''period'' end',field_id);
         else
           insert_columns:=insert_columns || ',' || quote_ident(kernel_apply_identifier(field_id));
-          if field_type in ('text','iso_country','iso_currency','enum') then insert_values:=insert_values || format(',case when $10 then null else $13->%1$L->>''value'' end',field_id);
+          if field_type in ('text','markdown','iso_country','iso_currency','enum') then insert_values:=insert_values || format(',case when $10 then null else $13->%1$L->>''value'' end',field_id);
           elsif field_type='number' then insert_values:=insert_values || format(',case when $10 then null else ($13->%1$L->>''value'')::numeric end',field_id);
           elsif field_type='bool' then insert_values:=insert_values || format(',case when $10 then null else ($13->%1$L->>''value'')::boolean end',field_id);
           elsif field_type='date' then insert_values:=insert_values || format(',case when $10 then null else ($13->%1$L->>''value'')::date end',field_id);
           elsif field_type='datetime' then insert_values:=insert_values || format(',case when $10 then null else ($13->%1$L->>''value'')::timestamptz end',field_id);
           elsif field_type='relation' then insert_values:=insert_values || format(',case when $10 then null else ($13->%1$L->''value''->>''value'')::uuid end',field_id);
           elsif field_type in ('text_list','known_aliases') then insert_values:=insert_values || format(',case when $10 or not ($13 ? %1$L) then null else array(select jsonb_array_elements_text($13->%1$L->''value'')) end',field_id);
-          elsif field_type='json' then insert_values:=insert_values || format(',case when $10 then null else $13->%1$L->''value'' end',field_id);
+          elsif field_type in ('json','pdf') then insert_values:=insert_values || format(',case when $10 then null else $13->%1$L->''value'' end',field_id);
           else perform kernel_apply_fail('schema_drift','Schema drift detected','object','schema_drift',model_id || '.' || field_id || ': unsupported field type `' || field_type || '`'); end if;
         end if;
       end loop;

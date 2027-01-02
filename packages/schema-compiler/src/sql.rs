@@ -3424,7 +3424,7 @@ fn lookup_json_field_sql(field: &Field) -> String {
             "(values->{}->'value'->>'value')::uuid",
             quote_literal(field.id.as_str())
         ),
-        FieldType::TextList | FieldType::KnownAliases | FieldType::Json => {
+        FieldType::TextList | FieldType::KnownAliases | FieldType::Json | FieldType::Pdf => {
             format!("values->{}->'value'", quote_literal(field.id.as_str()))
         }
         _ => raw,
@@ -3636,7 +3636,11 @@ fn field_columns(field: &Field) -> Result<Vec<FieldColumn>, SqlCompileError> {
         sql_type,
     };
     Ok(match field.field_type {
-        FieldType::Text | FieldType::IsoCountry | FieldType::IsoCurrency | FieldType::Enum => {
+        FieldType::Text
+        | FieldType::Markdown
+        | FieldType::IsoCountry
+        | FieldType::IsoCurrency
+        | FieldType::Enum => {
             vec![column(identifier, "text")]
         }
         FieldType::Number => vec![column(identifier, "numeric")],
@@ -3645,7 +3649,7 @@ fn field_columns(field: &Field) -> Result<Vec<FieldColumn>, SqlCompileError> {
         FieldType::Datetime => vec![column(identifier, "timestamptz")],
         FieldType::Relation => vec![column(identifier, "uuid")],
         FieldType::TextList | FieldType::KnownAliases => vec![column(identifier, "text[]")],
-        FieldType::Json => vec![column(identifier, "jsonb")],
+        FieldType::Json | FieldType::Pdf => vec![column(identifier, "jsonb")],
         FieldType::MoneyRate => vec![
             column(format!("{identifier}_amount"), "numeric"),
             column(format!("{identifier}_currency"), "text"),

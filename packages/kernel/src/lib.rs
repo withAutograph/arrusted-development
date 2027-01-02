@@ -41,7 +41,7 @@ pub mod api {
     pub use crate::identifiers::{bounded_physical_identifier, normalize_identifier};
     pub use crate::iso_codes::{is_iso_3166_1_alpha_2, is_iso_4217_tender_currency};
     pub use crate::validation::{
-        unique_together_field_type_supported, unique_together_index_name,
+        unique_together_field_type_supported, unique_together_index_name, valid_pdf_reference,
         validate_agent_run_ledger_entry, validate_agent_run_status_update, validate_app,
         validate_apply_against_schema, validate_schema, validate_schema_revision,
     };

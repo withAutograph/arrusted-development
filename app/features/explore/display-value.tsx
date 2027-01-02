@@ -1,4 +1,4 @@
-import type { DataField } from "arrusted/data";
+import { isPdfValue, type DataField } from "arrusted/data";
 
 export function displayValue(field: DataField, value: unknown) {
   if (value == null || value === "" || (Array.isArray(value) && !value.length))
@@ -13,6 +13,7 @@ export function displayValue(field: DataField, value: unknown) {
     };
     return [amount, currency, period].join(" ");
   }
+  if (field.type === "pdf" && isPdfValue(value)) return value.filename;
   if (field.type === "json") return JSON.stringify(value, null, 2);
   if (typeof value === "boolean") return value ? "Yes" : "No";
   return Array.isArray(value) ? value.join(", ") : String(value);

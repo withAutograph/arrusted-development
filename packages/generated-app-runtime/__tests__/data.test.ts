@@ -2964,3 +2964,56 @@ test("field history changes do not credit a missing relation list to the record 
   expect(result.changes[1]?.previous_value).toEqual(empty);
   expect(result.origin).toMatchObject({ value: empty, previous_value: result.changes[1]?.value });
 });
+
+test("a PDF reference and Markdown round trip through a reviewed draft, replacement and clear", async () => {
+  const attachment = {
+    key: "invoice/1",
+    filename: "first.pdf",
+    sizeBytes: 120,
+    sha256: "a".repeat(64),
+  };
+  await expect(
+    operations.asset.create(
+      { title: "Bad", attachment: { ...attachment, key: "\ufeff\u00a0" } },
+      options("blank-document-key"),
+    ),
+  ).rejects.toThrow(/attachment/);
+  const body = "**Ordered**\n\n- Red\n- Blue";
+  const create = operations.asset.writes.create({ title: "Document proof", attachment, body });
+  const draft = await operations.apply({
+    ...options("doc-draft"),
+    mode: "draft",
+    writes: [create],
+  });
+  const diff = await operations.drafts.diff(draft.id);
+  expect(JSON.stringify(diff)).toContain("first.pdf");
+  await operations.drafts.approve(draft.id);
+  const key = { type: "record_id" as const, value: create.recordId };
+  const original = await operations.asset.get({ key, asOf });
+  expect(original?.attachment?.filename).toBe("first.pdf");
+  expect(original?.body).toBe(body);
+  const next = { ...attachment, key: "invoice/2", filename: "second.pdf", sha256: "b".repeat(64) };
+  const tomorrow = "2026-10-01";
+  await operations.asset.update(
+    create.recordId,
+    { attachment: next },
+    { ...options("doc-replace"), effectiveStart: tomorrow },
+  );
+  expect((await operations.asset.get({ key, asOf: tomorrow }))?.attachment).toEqual(next);
+  expect((await operations.asset.get({ key, asOf }))?.attachment).toEqual(attachment);
+  await operations.asset.update(
+    create.recordId,
+    { attachment: null },
+    { ...options("doc-remove"), effectiveStart: "2026-10-02" },
+  );
+  expect((await operations.asset.get({ key, asOf: "2026-10-02" }))?.attachment).toBeNull();
+  const history = await operations.asset.history({ id: create.recordId });
+  expect(JSON.stringify(history)).toContain("second.pdf");
+  expect(JSON.stringify(history)).toContain("first.pdf");
+  await expect(
+    operations.asset.create(
+      { title: "Invalid PDF", attachment: { ...attachment, sizeBytes: 0 } },
+      options("invalid-document"),
+    ),
+  ).rejects.toThrow(/attachment/);
+});

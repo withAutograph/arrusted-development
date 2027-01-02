@@ -502,6 +502,8 @@ pub enum FieldType {
     TextList,
     KnownAliases,
     Json,
+    Pdf,
+    Markdown,
     Enum,
     IsoCountry,
     IsoCurrency,

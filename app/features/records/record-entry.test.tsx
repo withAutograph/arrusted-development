@@ -231,3 +231,29 @@ test("validation errors are displayed without enabling Save", async () => {
   expect((await screen.findByRole("alert")).textContent).toBe("Title is required");
   expect(screen.queryByRole("button", { name: "Apply records" })).toBeNull();
 });
+
+test("multiline Markdown reaches the record preview intact", async () => {
+  const model = definition.models[0];
+  const body = {
+    id: "body",
+    name: "body",
+    label: "Body",
+    type: "markdown" as const,
+    required: false,
+    readOnly: false,
+  };
+  render(
+    <RecordEntry
+      canApplyDirectly
+      models={[{ ...model, fields: [...model.fields, body] }]}
+      initialDate="2026-11-19"
+    />,
+  );
+  fireEvent.click(screen.getByText("Add records or import CSV"));
+  mocks.preview.mockImplementation(async (input) => ({ input, schemaRevisionId: "12" }));
+  const value = "Summary\n\n- First\n- Second";
+  fireEvent.change(screen.getByLabelText("Body"), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+  await screen.findByRole("heading", { name: /Review 1 row/ });
+  expect(mocks.preview.mock.calls[0][0].rows[0].values.body).toBe(value);
+});

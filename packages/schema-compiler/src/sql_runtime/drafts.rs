@@ -681,6 +681,7 @@ begin
         )
         when 'text_list' then jsonb_build_object('type', 'text_list', 'value', raw)
         when 'known_aliases' then jsonb_build_object('type', 'text_list', 'value', raw)
+        when 'pdf' then jsonb_build_object('type', 'json', 'value', raw)
         when 'json' then jsonb_build_object('type', 'json', 'value', raw)
         when 'enum' then jsonb_build_object('type', 'enum', 'value', row_data->>field_id)
         else jsonb_build_object('type', 'text', 'value', row_data->>field_id)

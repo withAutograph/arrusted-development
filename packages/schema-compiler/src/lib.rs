@@ -246,6 +246,8 @@ pub enum ManifestFieldType {
     TextList,
     KnownAliases,
     Json,
+    Pdf,
+    Markdown,
     Enum,
     IsoCountry,
     IsoCurrency,
@@ -1908,6 +1910,8 @@ fn validate_non_overlapping_intervals(
                     ManifestFieldType::TextList
                         | ManifestFieldType::KnownAliases
                         | ManifestFieldType::Json
+                        | ManifestFieldType::Pdf
+                        | ManifestFieldType::Markdown
                         | ManifestFieldType::MoneyRate
                 )
             {
@@ -2032,6 +2036,8 @@ fn validate_relation_paths_equal(
                     ManifestFieldType::TextList
                         | ManifestFieldType::KnownAliases
                         | ManifestFieldType::Json
+                        | ManifestFieldType::Pdf
+                        | ManifestFieldType::Markdown
                         | ManifestFieldType::MoneyRate
                 ) {
                     return Err(type_error(
@@ -3073,6 +3079,7 @@ fn seed_value_matches(field: &FieldManifest, value: &Value) -> bool {
     }
     match field.field_type {
         ManifestFieldType::Text
+        | ManifestFieldType::Markdown
         | ManifestFieldType::Date
         | ManifestFieldType::Datetime
         | ManifestFieldType::Relation
@@ -3084,6 +3091,7 @@ fn seed_value_matches(field: &FieldManifest, value: &Value) -> bool {
             .as_array()
             .is_some_and(|items| items.iter().all(Value::is_string)),
         ManifestFieldType::Json => true,
+        ManifestFieldType::Pdf => kernel::valid_pdf_reference(value),
         ManifestFieldType::Enum => value.as_str().is_some_and(|option| {
             field
                 .option_set
@@ -3296,6 +3304,7 @@ fn compile_seed_value(
     };
     let compiled = match field.field_type {
         ManifestFieldType::Text
+        | ManifestFieldType::Markdown
         | ManifestFieldType::IsoCountry
         | ManifestFieldType::IsoCurrency => FieldValue::Text(string_value()?),
         ManifestFieldType::Number => {
@@ -3335,7 +3344,7 @@ fn compile_seed_value(
                 })
                 .collect::<Result<Vec<_>, _>>()?,
         ),
-        ManifestFieldType::Json => FieldValue::Json(value.clone()),
+        ManifestFieldType::Json | ManifestFieldType::Pdf => FieldValue::Json(value.clone()),
         ManifestFieldType::Enum => FieldValue::Enum(EnumOptionId::from(string_value()?)),
         ManifestFieldType::MoneyRate => {
             let object = value
@@ -3620,6 +3629,8 @@ fn compile_field_type(field_type: ManifestFieldType) -> FieldType {
         ManifestFieldType::TextList => FieldType::TextList,
         ManifestFieldType::KnownAliases => FieldType::KnownAliases,
         ManifestFieldType::Json => FieldType::Json,
+        ManifestFieldType::Pdf => FieldType::Pdf,
+        ManifestFieldType::Markdown => FieldType::Markdown,
         ManifestFieldType::Enum => FieldType::Enum,
         ManifestFieldType::IsoCountry => FieldType::IsoCountry,
         ManifestFieldType::IsoCurrency => FieldType::IsoCurrency,

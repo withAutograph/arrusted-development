@@ -199,7 +199,9 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         }
         if (
           typeof value === "string" &&
-          ["json", "money_rate", "relation_list", "text_list", "known_aliases"].includes(field.type)
+          ["json", "pdf", "money_rate", "relation_list", "text_list", "known_aliases"].includes(
+            field.type,
+          )
         ) {
           try {
             value = JSON.parse(value);

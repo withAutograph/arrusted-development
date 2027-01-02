@@ -193,6 +193,14 @@ export function RecordEntry({
                       </option>
                     ))}
                   </select>
+                ) : field.type === "markdown" ? (
+                  <textarea
+                    rows={5}
+                    value={values[field.id] ?? ""}
+                    onChange={(event) =>
+                      setValues((values) => ({ ...values, [field.id]: event.target.value }))
+                    }
+                  />
                 ) : (
                   <input
                     type={field.type === "date" ? "date" : "text"}
@@ -203,6 +211,7 @@ export function RecordEntry({
                     placeholder={
                       [
                         "json",
+                        "pdf",
                         "money_rate",
                         "relation_list",
                         "known_aliases",

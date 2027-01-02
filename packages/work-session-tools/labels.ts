@@ -141,11 +141,13 @@ export {
 
 /** The wire type a column's values carry. */
 const wireType = (field: DataField): string =>
-  field.type === "iso_country" || field.type === "iso_currency"
+  field.type === "iso_country" || field.type === "iso_currency" || field.type === "markdown"
     ? "text"
-    : field.type === "known_aliases"
-      ? "text_list"
-      : field.type;
+    : field.type === "pdf"
+      ? "json"
+      : field.type === "known_aliases"
+        ? "text_list"
+        : field.type;
 
 /** A related record as agents name it: a record id string. */
 function encodeKey(value: unknown): unknown {

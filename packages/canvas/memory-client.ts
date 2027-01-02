@@ -177,11 +177,13 @@ function sameValue(a: FieldValue | null, b: FieldValue | null): boolean {
   return false;
 }
 const wireType = (field: DataField) =>
-  field.type === "iso_country" || field.type === "iso_currency"
+  field.type === "iso_country" || field.type === "iso_currency" || field.type === "markdown"
     ? "text"
-    : field.type === "known_aliases"
-      ? "text_list"
-      : field.type;
+    : field.type === "pdf"
+      ? "json"
+      : field.type === "known_aliases"
+        ? "text_list"
+        : field.type;
 
 /** Decimal strings added exactly. */
 function sumDecimals(values: readonly string[]): string {

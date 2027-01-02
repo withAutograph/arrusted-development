@@ -1,3 +1,4 @@
+import { isPdfValue } from "./pdf";
 import type {
   AppliedChangeSet,
   ChangeSetDecision,
@@ -291,6 +292,8 @@ export function createResponseDecoder({
 }: ResponseDecoderOptions) {
   const responseFieldType = (field: DataField): FieldValue["type"] => {
     if (field.type === "iso_country" || field.type === "iso_currency") return "text";
+    if (field.type === "pdf") return "json";
+    if (field.type === "markdown") return "text";
     if (field.type === "known_aliases") return "text_list";
     switch (field.type) {
       case "text":
@@ -317,7 +320,10 @@ export function createResponseDecoder({
     activeEnumOptionIds?: ReadonlySet<string>,
   ): FieldValue => {
     const decoded = responseFieldValue(operation, path, value);
-    if (decoded.type !== responseFieldType(field))
+    if (
+      decoded.type !== responseFieldType(field) ||
+      (field.type === "pdf" && !isPdfValue(decoded.value))
+    )
       responseFailure(operation, `${path}.type`, `${field.type} field value`);
     if (
       field.type === "enum" &&

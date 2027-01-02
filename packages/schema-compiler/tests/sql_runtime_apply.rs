@@ -1799,3 +1799,93 @@ fn generated_apply_formats_record_target_keys_like_rust_debug() {
     }
     drop_test_database!(client, schema_name);
 }
+
+#[test]
+fn generated_document_fields_validate_and_preserve_prior_references() {
+    let mut compiled = compiled("documents");
+    compiled.schema.models[0].fields.extend([
+        field("attachment", FieldType::Pdf, false),
+        field("body", FieldType::Markdown, false),
+    ]);
+    let (mut client, schema_name) = test_database!(&compiled);
+    let id = Uuid::parse_str("018f6bf3-1ea5-7812-9a5a-a1f5b04f2002").unwrap();
+    let pdf = json!({"key":"v1","filename":"one.pdf","sizeBytes":20,"sha256":"a".repeat(64)});
+    for size in ["20.0", "2e1", "20.1"] {
+        let mut candidate = pdf.clone();
+        candidate["sizeBytes"] = serde_json::from_str(size).unwrap();
+        let expected = size != "20.1";
+        assert_eq!(kernel::valid_pdf_reference(&candidate), expected);
+        let typed = json!({"type":"json","value":candidate});
+        let valid: bool = client
+            .query_one(
+                "select kernel_apply_typed_value_valid($1::jsonb, 'pdf')",
+                &[&typed],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(valid, expected);
+    }
+    let request = apply_request(
+        "documents",
+        vec![write(
+            "company",
+            id,
+            "2026-05-01",
+            BTreeMap::from([
+                (FieldId::from("name"), FieldValue::Text("Notebook".into())),
+                (FieldId::from("attachment"), FieldValue::Json(pdf.clone())),
+                (FieldId::from("body"), FieldValue::Text("**Hello**".into())),
+            ]),
+        )],
+        "first",
+    );
+    let mut apply = |request: &ApplyChangeSet| -> Value {
+        client
+            .query_one(
+                "select kernel_apply_change_set($1::jsonb)",
+                &[&json!(request)],
+            )
+            .unwrap()
+            .get(0)
+    };
+    for invalid in [
+        Value::Null,
+        json!({"key":"incomplete"}),
+        json!({"key":"\u{feff}\u{a0}","filename":"file.pdf","sizeBytes":20,"sha256":"a".repeat(64)}),
+        json!({"key":"bad","filename":"bad.pdf","sizeBytes":-1,"sha256":"a".repeat(64)}),
+    ] {
+        assert!(!kernel::valid_pdf_reference(&invalid));
+        let mut bad = request.clone();
+        bad.writes[0]
+            .values
+            .as_mut()
+            .unwrap()
+            .insert(FieldId::from("attachment"), FieldValue::Json(invalid));
+        let result = apply(&bad);
+        assert_eq!(
+            result["error"]["code"], "contract_validation_failed",
+            "{result:#}"
+        );
+    }
+    let first = apply(&request);
+    assert_eq!(first["ok"], true, "{first:#}");
+    let mut second = request;
+    second.idempotency_key = Some("second".into());
+    let row = &mut second.writes[0];
+    row.record_key = Some(RecordKey::RecordId(id));
+    row.new_record_id = None;
+    row.effective_start = "2026-06-01".parse().unwrap();
+    let next = json!({"key":"v2","filename":"two.pdf","sizeBytes":50,"sha256":"b".repeat(64)});
+    row.values = Some(BTreeMap::from([(
+        FieldId::from("attachment"),
+        FieldValue::Json(next.clone()),
+    )]));
+    let saved = apply(&second);
+    assert_eq!(saved["ok"], true, "{saved:#}");
+    let versions = client.query("select attachment,body from company_version where record_id=$1 order by effective_start", &[&id]).unwrap();
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0].get::<_, Value>(0), pdf);
+    assert_eq!(versions[1].get::<_, Value>(0), next);
+    assert_eq!(versions[1].get::<_, String>(1), "**Hello**");
+    drop_test_database!(client, schema_name);
+}
