@@ -900,17 +900,67 @@ test("mapped structured values reject encoded clears and compare equivalent inst
     `{id:"entry",label:"Entry",kind:"entity",fields:[
       {id:"code",label:"Code",type:"text",is_unique:true,required:true},
       {id:"posted",label:"Posted",type:"datetime"},
+      {id:"amount",label:"Amount",type:"number"},
+      {id:"rate",label:"Rate",type:"money_rate"},
+      {id:"parent",label:"Parent",type:"relation",target_model:"item"},
       {id:"tags",label:"Tags",type:"text_list"}
     ]}`,
   );
   const context = human(target);
   const asOf = "2027-01-02";
+  const createParent = {
+    model: "item",
+    asOf,
+    requestId: randomUUID(),
+    rows: [{ values: { owner: "person" } }],
+  };
+  await applyRecordImport(target.definition, context, createParent);
+  const parent = prepareRecordImport(target.definition, createParent).writes[0]!.new_record_id!;
+  const rate = { amount: "10", currency: "USD", period: "hourly" };
   await applyRecordImport(target.definition, context, {
     model: "entry",
     asOf,
     requestId: randomUUID(),
-    rows: [{ values: { code: "A", tags: ["original"], posted: "2027-01-02T12:00:00.000Z" } }],
+    rows: [
+      {
+        values: {
+          code: "A",
+          amount: "100",
+          rate,
+          parent,
+          tags: ["original"],
+          posted: "2027-01-02T12:00:00.000Z",
+        },
+      },
+    ],
   });
+  const batch = (amount: string, price: string, mixed = false) =>
+    previewMappedImport(target.definition, context, {
+      asOf,
+      mapping: {
+        model: "entry",
+        columns: { Code: "code", Amount: "amount", Rate: "rate", Parent: "parent" },
+        matchBy: "code",
+      },
+      rows: [
+        {
+          Code: "A",
+          Amount: amount,
+          Rate: JSON.stringify({ ...rate, amount: price }),
+          Parent: parent.toUpperCase(),
+        },
+        ...(mixed ? [{ Code: "B", Amount: "23" }] : []),
+      ],
+    });
+  expect(await batch("1e2", "10.00")).toMatchObject({ ok: true, preview: { count: 0 } });
+  expect(await batch("101", "10.01")).toMatchObject({
+    ok: true,
+    preview: { previewRows: [{ changedFields: ["amount", "rate"] }] },
+  });
+  for (const mixed of [true, false])
+    await expect(batch("100." + "0".repeat(29), "10", mixed)).rejects.toMatchObject({
+      envelope: { code: "contract_validation_failed" },
+    });
   const preview = (tags: string) =>
     previewMappedImport(target.definition, context, {
       asOf,

@@ -1,4 +1,5 @@
 import { KernelFailure, type KernelFailureEnvelope } from "../kernel-client/postgres";
+import { compareDecimal, parseDecimal } from "../engines/decimal";
 import { datetimeMicroseconds } from "../engines/derived-expression";
 import { isPdfValue } from "../generated-app-runtime/pdf";
 import { isDeepStrictEqual } from "node:util";
@@ -11,12 +12,7 @@ import type {
 } from "@autograph/generated-app-runtime/data";
 import type { FieldValue, RowVersionWrite } from "../contracts/index";
 import { ImportRowError, isValidIsoDate } from "./import/mapping";
-import {
-  normalizePlainDecimal,
-  batchMatchKey,
-  readExactMatches,
-  readUniqueMatches,
-} from "./import/matches";
+import { batchMatchKey, readExactMatches, readUniqueMatches } from "./import/matches";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
 
 type WorkspaceRow = {
@@ -301,11 +297,45 @@ export type ComparedImportRow = RecordImportRow & {
   previousValues?: Record<string, unknown>;
 };
 
-function sameCell(before: FieldValue | undefined, after: FieldValue | undefined) {
-  if (before?.type === "number" && after?.type === "number") {
-    const number = normalizePlainDecimal(before.value);
-    if (number !== null) return number === normalizePlainDecimal(after.value);
+// Only suppress a write for a verified equivalent value. Leave unusual inputs
+// to the kernel. Bound the exponent before materializing a bigint coefficient.
+function sameDecimal(stored: string, value: string) {
+  if (
+    typeof value !== "string" ||
+    value.length > 256 ||
+    Math.abs(Number(value.split(/[eE]/u)[1] ?? 0)) > 256
+  )
+    return false;
+  try {
+    const decimal = parseDecimal(value);
+    // Equality to a stored value establishes the magnitude bound, not scale.
+    return decimal.scale <= 28 && compareDecimal(parseDecimal(stored), decimal) === 0;
+  } catch {
+    return false;
   }
+}
+
+function sameCell(before: FieldValue | undefined, after: FieldValue | undefined) {
+  if (before?.type === "number" && after?.type === "number")
+    return sameDecimal(before.value, after.value);
+  if (before?.type === "money_rate" && after?.type === "money_rate") {
+    const rate = after.value;
+    return (
+      !!rate &&
+      sameDecimal(before.value.amount, rate.amount) &&
+      isDeepStrictEqual(before.value, { ...rate, amount: before.value.amount })
+    );
+  }
+  if (
+    before?.type === "relation" &&
+    after?.type === "relation" &&
+    after.value?.type === "record_id" &&
+    typeof after.value.value === "string"
+  )
+    return isDeepStrictEqual(before.value, {
+      ...after.value,
+      value: after.value.value.toLowerCase(),
+    });
   if (before?.type === "datetime" && after?.type === "datetime") {
     // Only compare valid instants. Leave malformed input for the ordinary kernel validation.
     const value = after.value;
