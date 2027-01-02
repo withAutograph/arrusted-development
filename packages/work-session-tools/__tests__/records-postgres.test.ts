@@ -892,3 +892,30 @@ test("mapped preview compares at each row date, omits no-ops and saves exactly t
     preview: { count: 1, previewRows: [{ previousValues: { score: "10" } }] },
   });
 }, 60_000);
+
+test("a serialized null cannot clear a populated field in a mapped import", async () => {
+  const target = await install(
+    "import-null",
+    false,
+    `{id:"entry",label:"Entry",kind:"entity",fields:[
+      {id:"code",label:"Code",type:"text",is_unique:true,required:true},
+      {id:"tags",label:"Tags",type:"text_list"}
+    ]}`,
+  );
+  const context = human(target);
+  const asOf = "2027-01-02";
+  await applyRecordImport(target.definition, context, {
+    model: "entry",
+    asOf,
+    requestId: randomUUID(),
+    rows: [{ values: { code: "A", tags: ["original"] } }],
+  });
+  const preview = (tags: string) =>
+    previewMappedImport(target.definition, context, {
+      asOf,
+      mapping: { model: "entry", columns: { Code: "code", Tags: "tags" }, matchBy: "code" },
+      rows: [{ Code: "A", Tags: tags }],
+    });
+  await expect(preview("null")).rejects.toThrow(/JSON null cannot clear/);
+  expect(await preview('["original"]')).toMatchObject({ ok: true, preview: { count: 0 } });
+}, 60_000);

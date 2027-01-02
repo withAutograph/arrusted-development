@@ -219,6 +219,11 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         }
         if (field.type === "pdf" && original !== null && !isPdfValue(value))
           throw new ImportRowError(index + 1, `${name}: enter a valid PDF reference.`);
+        if (value === null && original !== null)
+          throw new ImportRowError(
+            index + 1,
+            `${name}: a JSON null cannot clear a field. Omit the cell to leave it unchanged.`,
+          );
         const encoded = encodeCell(labels, field, value);
         if (encoded === null) clearFields.push(field.id);
         else Object.defineProperty(values, field.id, { value: encoded, enumerable: true });
