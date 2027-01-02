@@ -1352,6 +1352,19 @@ test("historical import reviewers need access to both the existing and proposed 
       ),
     ).rejects.toMatchObject({ envelope: { code: "contract_validation_failed" } });
   }
+  // Simulate a pending draft saved before the YYYY-MM-DD requirement.
+  const legacy = await applyRecordImport(target.definition, ctx, later.input, { mode: "draft" });
+  const legacyClient = createDataClient(target.definition, ctx);
+  expect((await legacyClient.drafts.diff(legacy.changeSetId)).records).toHaveLength(1);
+  await target.owner.query(
+    `update change_set set request_fingerprint =
+       jsonb_set(request_fingerprint::jsonb, '{writes,0,effective_start}', '"2025-1-1"')::text
+     where id = $1`,
+    [legacy.changeSetId],
+  );
+  await expect(legacyClient.drafts.approve(legacy.changeSetId)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
   // A proposed ownership change must not grant permission for the next row.
   for (const [owner, firstDate, secondDate] of [
     ["Casey", "2020-01-01", "2021-01-01"],
