@@ -531,6 +531,11 @@ async function runRecordImport(
     writes: preparedWrites,
     input: preparedInput,
   } = prepareRecordImport(definition, input);
+  // Compare the original source in full. Frozen versions belong to Save and retry.
+  if (options.compareChanges && input.history && preparedInput.rows.some((row) => row.ifVersion))
+    throw new WorkSessionToolInputError(
+      "Compare changelogs from unversioned source rows. Use the frozen preview for Save or retry.",
+    );
   const needsMatchLookup =
     matchField !== undefined && preparedInput.rows.some((row) => row.recordId === undefined);
   if (needsMatchLookup && !options.preview) {

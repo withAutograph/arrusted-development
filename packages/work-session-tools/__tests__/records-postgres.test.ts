@@ -1236,6 +1236,21 @@ test("historical import of a new stable key and successive edits uses one ordere
   );
   expect(restore.writeRowNumbers).toEqual([1, 2]);
   expect(restore.previewRows[1]!.previousValues).toEqual({});
+  // A comparison must see every date. A frozen guard is for Save or retry.
+  await expect(
+    previewComparedImport(
+      app.definition,
+      ctx,
+      {
+        ...restore.input,
+        rows: [
+          restore.input.rows[0]!,
+          { recordId: id, effectiveStart: "2024-05-01", values: { score: "20" } },
+        ],
+      },
+      {},
+    ),
+  ).rejects.toThrow(/unversioned source rows/);
   await applyRecordImport(app.definition, ctx, restore.input, {
     schemaRevisionId: restore.schemaRevisionId,
   });
