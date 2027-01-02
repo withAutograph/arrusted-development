@@ -791,6 +791,16 @@ describe("schema-driven editable-grid columns", () => {
       "invoice.pdf · aaaaaaaa",
     );
     expect(opts.formatValue(null, null)).toBe("");
+    const label = columns[0]?.valueFormatter as (params: {
+      value: string | null;
+      data?: unknown;
+    }) => string;
+    expect(label({ value: JSON.stringify(value) })).toBe("invoice.pdf · aaaaaaaa");
+    const data = { values: { attachment: { type: "json", value } } };
+    expect(label({ data, value: null })).toBe("");
+    expect(label({ data, value: JSON.stringify({ ...value, filename: "updated.pdf" }) })).toBe(
+      "updated.pdf · aaaaaaaa",
+    );
   });
 
   it("shows date-times in UTC without an app formatter", () => {

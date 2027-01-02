@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { applyImportMapping } from "../import/mapping";
 import { mapImportCsv, readImportCsv } from "../import/csv";
 import { normalizePlainDecimal } from "../import/matches";
 import { applyRecordImport, prepareRecordImport } from "../records";
@@ -33,6 +34,36 @@ const uniqueDefinition = {
 };
 
 describe("record entry and mapped CSV use the ordinary write contract", () => {
+  test("document entry preserves whitespace and only explicit null clears a PDF", () => {
+    const model = {
+      ...definition.models[0]!,
+      fields: [
+        ...definition.models[0]!.fields,
+        ...["pdf", "markdown"].map((type) => ({
+          id: type,
+          name: type,
+          type,
+          required: false,
+          readOnly: false,
+        })),
+      ],
+    };
+    const docs = { ...definition, models: [model] };
+    const text = "    indented\nnext  ";
+    const mapped = applyImportMapping({
+      model,
+      rows: [{ body: text }],
+      mapping: { model: model.id, columns: { body: "markdown" } },
+    });
+    expect(mapped.rows[0]?.values.markdown).toEqual(text);
+    const update = (pdf: unknown) =>
+      prepareRecordImport(docs, {
+        ...input,
+        rows: [{ recordId: input.requestId, ifVersion: version, values: { pdf } }],
+      });
+    expect(() => update("null")).toThrow(/valid PDF reference/);
+    expect(update(null).writes[0]?.clear_fields).toEqual(["pdf"]);
+  });
   test("updates require a reviewed version and creates cannot carry one", async () => {
     const fake = fakeContext(() => {
       throw new Error("must not query at save");

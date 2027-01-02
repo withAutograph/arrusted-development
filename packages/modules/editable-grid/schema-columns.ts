@@ -672,8 +672,19 @@ export function buildSchemaColumnDef(
       cellRenderer,
       ...(fieldType === "pdf"
         ? {
-            valueFormatter: (p: ValueFormatterParams<VisibleRecord>) =>
-              formatValue(p.value, p.data?.values[field.id]),
+            // Use the projected value for filters, copy and export, including a pending clear.
+            valueFormatter: ({ value }: ValueFormatterParams<VisibleRecord>) => {
+              if (value == null || value === "") return "";
+              let reference: unknown = value;
+              if (typeof value === "string") {
+                try {
+                  reference = JSON.parse(value);
+                } catch {
+                  return "";
+                }
+              }
+              return formatValue(value, { type: "json", value: reference });
+            },
           }
         : {}),
       ...((fieldType as string) === "relation_list" ? { context: { relationList: true } } : {}),

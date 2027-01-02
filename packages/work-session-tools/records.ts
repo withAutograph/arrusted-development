@@ -1,3 +1,4 @@
+import { isPdfValue } from "../generated-app-runtime/pdf";
 import { createHash } from "node:crypto";
 import type {
   DataContext,
@@ -209,6 +210,8 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
             throw new ImportRowError(index + 1, `${name}: enter valid JSON.`);
           }
         }
+        if (field.type === "pdf" && original !== null && !isPdfValue(value))
+          throw new ImportRowError(index + 1, `${name}: enter a valid PDF reference.`);
         const encoded = encodeCell(labels, field, value);
         if (encoded === null) clearFields.push(field.id);
         else Object.defineProperty(values, field.id, { value: encoded, enumerable: true });
