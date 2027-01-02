@@ -1128,7 +1128,7 @@ describe("DataImporter UI", () => {
           effectiveStart: "2024-03-15",
           values: { name: "Ada", department: deptUuid },
           changedFields: ["department"],
-          previousValues: { department: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" },
+          previousValues: {},
         },
         { effectiveStart: "2025-07-01", values: { name: "Ben", department: deptUuid } },
       ],
@@ -1169,15 +1169,13 @@ describe("DataImporter UI", () => {
 
     const rows = screen.getByTestId("import-preview").querySelectorAll("tbody tr");
     expect(rows).toHaveLength(2);
-    expect(rows[0]?.textContent).toContain("Linked record");
+    expect(rows[0]?.textContent).not.toContain("Before:");
     expect(rows[0]?.textContent).toContain(deptUuid);
-    expect(rows[0]?.textContent).not.toContain("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
     expect(rows[0]?.textContent).not.toContain("Revenue Ops");
     expect(rows[1]?.textContent).toContain("Revenue Ops");
   });
 
   it("filters unchanged rows and shows authorized differences using the original row numbers", async () => {
-    const oldWarehouse = "11111111-1111-4111-8111-111111111111";
     const newWarehouse = "22222222-2222-4222-8222-222222222222";
     const frozenInput = { requestId: "only-one-write" };
     const onSave = vi.fn<DataImporterProps["onSave"]>().mockResolvedValue({
@@ -1221,10 +1219,13 @@ describe("DataImporter UI", () => {
             {
               recordId: "changed",
               effectiveStart: "2026-12-02",
-              effectiveEnd: "2026-12-10",
               values: { title: "Corrected", warehouse: newWarehouse },
-              changedFields: ["warehouse"],
-              previousValues: { warehouse: oldWarehouse, title: "Hidden previous title" },
+              changedFields: ["warehouse", "title"],
+              // A custom preview host may supply a prior relation ID. Never show it.
+              previousValues: {
+                title: "Earlier title",
+                warehouse: "11111111-1111-4111-8111-111111111111",
+              },
             },
           ],
           resolvedLabelsByDate: { "2026-12-02": { warehouse: { [newWarehouse]: "East" } } },
@@ -1246,10 +1247,9 @@ describe("DataImporter UI", () => {
     expect(preview.getByText("Dispatch correction")).toBeTruthy();
     expect(preview.getByRole("option", { name: "Dispatch correction (1)" })).toBeTruthy();
     expect(preview.getByText("Dispatch date")).toBeTruthy();
-    expect(preview.getByText("Until 2026-12-10")).toBeTruthy();
-    expect(preview.getByText("Before: Linked record")).toBeTruthy();
-    expect(preview.queryByText(oldWarehouse)).toBeNull();
-    expect(preview.queryByText("Hidden previous title")).toBeNull();
+    expect(preview.getByText("Before: Earlier title")).toBeTruthy();
+    expect(preview.queryByText(/11111111-1111-4111-8111-111111111111/u)).toBeNull();
+    expect(preview.getByText("East")).toBeTruthy();
     const filter = preview.getByLabelText("Filter by change");
     fireEvent.change(filter, { target: { value: "label:Dispatch correction" } });
     expect(preview.getByText("Corrected")).toBeTruthy();

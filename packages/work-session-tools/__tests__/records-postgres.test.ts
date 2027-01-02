@@ -893,12 +893,13 @@ test("mapped preview compares at each row date, omits no-ops and saves exactly t
   });
 }, 60_000);
 
-test("a serialized null cannot clear a populated field in a mapped import", async () => {
+test("mapped structured values reject encoded clears and compare equivalent instants", async () => {
   const target = await install(
     "import-null",
     false,
     `{id:"entry",label:"Entry",kind:"entity",fields:[
       {id:"code",label:"Code",type:"text",is_unique:true,required:true},
+      {id:"posted",label:"Posted",type:"datetime"},
       {id:"tags",label:"Tags",type:"text_list"}
     ]}`,
   );
@@ -908,7 +909,7 @@ test("a serialized null cannot clear a populated field in a mapped import", asyn
     model: "entry",
     asOf,
     requestId: randomUUID(),
-    rows: [{ values: { code: "A", tags: ["original"] } }],
+    rows: [{ values: { code: "A", tags: ["original"], posted: "2027-01-02T12:00:00.000Z" } }],
   });
   const preview = (tags: string) =>
     previewMappedImport(target.definition, context, {
@@ -918,4 +919,63 @@ test("a serialized null cannot clear a populated field in a mapped import", asyn
     });
   await expect(preview("null")).rejects.toThrow(/JSON null cannot clear/);
   expect(await preview('["original"]')).toMatchObject({ ok: true, preview: { count: 0 } });
+  const at = (Posted: string) =>
+    previewMappedImport(target.definition, context, {
+      asOf,
+      mapping: { model: "entry", columns: { Code: "code", Posted: "posted" }, matchBy: "code" },
+      rows: [{ Code: "A", Posted }],
+    });
+  for (const equivalent of [
+    "2027-01-02T12:00:00.000Z",
+    "2027-01-02T07:00:00-05:00",
+    "2027-01-01T24:00:00-12:00",
+    "2027-01-02T11:59:60Z",
+  ])
+    expect(await at(equivalent)).toMatchObject({ ok: true, preview: { count: 0 } });
+  expect(await at("2027-01-02T12:00:00.000001Z")).toMatchObject({
+    ok: true,
+    preview: { count: 1 },
+  });
+  await expect(at(`2027-01-02T12:00:00.${"0".repeat(200)}Z`)).rejects.toThrow();
+}, 60_000);
+
+test("a sparse import never requests a restricted field on rows that omit it", async () => {
+  const target = await install(
+    "sparse-import",
+    `
+ authorization: {
+  roles:[{id:"editor",label:"Editor"}]
+  grants:[
+    {role:"editor",model:"item",operations:["read","create","update"],read_fields:["$id","$version","code","owner"],write_fields:["code","owner"],record:{kind:"all"}},
+    {role:"editor",model:"item",operations:["read","update"],read_fields:["$id","$version","code","owner","score"],write_fields:["code","owner","score"],record:{kind:"actor_equals_field",field:"owner"}},
+  ]
+ }`,
+  );
+  const context = human(target);
+  const asOf = "2027-01-02";
+  await applyRecordImport(target.definition, context, {
+    model: "item",
+    asOf,
+    requestId: randomUUID(),
+    rows: [{ values: { code: "A", owner: "person" } }, { values: { code: "B", owner: "another" } }],
+  });
+  const result = await previewMappedImport(target.definition, context, {
+    mapping: {
+      model: "item",
+      columns: { Code: "code", Owner: "owner", Score: "score" },
+      matchBy: "code",
+    },
+    asOf,
+    rows: [
+      { Code: "A", Owner: "person", Score: "11" },
+      { Code: "B", Owner: "another", Score: "" },
+    ],
+  });
+  expect(result).toMatchObject({
+    ok: true,
+    preview: {
+      writeRowNumbers: [1],
+      previewRows: [{ changedFields: ["score"] }, { changedFields: [] }],
+    },
+  });
 }, 60_000);

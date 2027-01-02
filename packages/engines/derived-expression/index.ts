@@ -464,7 +464,7 @@ function epochDay(year: number, month: number, day: number): bigint {
  * and second 60 roll over, and fractional seconds are parsed as a double and
  * rounded half-even to microseconds.
  */
-function datetimeMicroseconds(value: string): bigint {
+export function datetimeMicroseconds(value: string): bigint {
   const match =
     /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/.exec(
       value,

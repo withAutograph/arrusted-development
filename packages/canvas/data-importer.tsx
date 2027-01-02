@@ -44,7 +44,6 @@ export type DataImporterSource = {
 export type DataImporterPreviewRow = {
   recordId?: string;
   effectiveStart?: string;
-  effectiveEnd?: string | null;
   values: Record<string, unknown>;
   /** Changed mapped fields. An empty array on a matched row denotes a verified no-op. */
   changedFields?: string[];
@@ -228,15 +227,13 @@ function lookupPreviewLabels(
 function formatPreviewCell(
   value: unknown,
   fieldLabels: Record<string, string> | undefined,
-  hideUnlabeledRelation = false,
 ): string {
   if (value === undefined) return "—";
   if (value === null) return "Clear";
   if (typeof value === "string" && fieldLabels && Object.hasOwn(fieldLabels, value)) {
     const label = fieldLabels[value];
-    if (label && (!hideUnlabeledRelation || label !== value)) return label;
+    if (label) return label;
   }
-  if (hideUnlabeledRelation) return "Linked record";
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
@@ -1554,10 +1551,10 @@ export function DataImporter({
             <table className="w-max min-w-full border-separate border-spacing-0 text-left text-[length:var(--text-caption)]">
               <thead className="sticky top-0 z-20 text-[var(--color-text-muted)]">
                 <tr>
-                  <th className={cx(previewHeader, changeColumn)} scope="col">
+                  <th className={cx(previewHeader, changeColumn, "z-10")} scope="col">
                     Change
                   </th>
-                  <th className={cx(previewHeader, dateColumn)} scope="col">
+                  <th className={cx(previewHeader, dateColumn, "z-10")} scope="col">
                     Effective date
                   </th>
                   {showRowNumbers && (
@@ -1666,21 +1663,17 @@ export function DataImporter({
                                     rowNumber !== undefined && dateOverrides.has(rowNumber),
                                   )}
                             </div>
-                            {row.effectiveEnd && (
-                              <div className="text-[var(--color-text-muted)]">
-                                Until {row.effectiveEnd}
-                              </div>
-                            )}
                           </>
                         )}
                       </td>
                       {showRowNumbers && <td className={previewCell}>{rowNumber}</td>}
                       {previewFields.map((field) => {
                         const labels = lookupPreviewLabels(previewState, row, field.id);
-                        const relation = field.type === "relation";
                         const changed = row.changedFields?.includes(field.id);
                         const hasPreviousValue =
                           changed &&
+                          field.type !== "relation" &&
+                          field.type !== "relation_list" &&
                           row.previousValues &&
                           Object.hasOwn(row.previousValues, field.id);
                         return (
@@ -1695,12 +1688,7 @@ export function DataImporter({
                             {changed && <span className="sr-only"> (changed)</span>}
                             {hasPreviousValue && (
                               <div className="text-[var(--color-text-muted)]">
-                                Before:{" "}
-                                {formatPreviewCell(
-                                  row.previousValues?.[field.id],
-                                  labels,
-                                  relation,
-                                )}
+                                Before: {formatPreviewCell(row.previousValues?.[field.id], labels)}
                               </div>
                             )}
                           </td>

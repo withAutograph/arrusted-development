@@ -1,4 +1,5 @@
 import { KernelFailure, type KernelFailureEnvelope } from "../kernel-client/postgres";
+import { datetimeMicroseconds } from "../engines/derived-expression";
 import { isPdfValue } from "../generated-app-runtime/pdf";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
@@ -305,6 +306,20 @@ function sameCell(before: FieldValue | undefined, after: FieldValue | undefined)
     const number = normalizePlainDecimal(before.value);
     if (number !== null) return number === normalizePlainDecimal(after.value);
   }
+  if (before?.type === "datetime" && after?.type === "datetime") {
+    // Only compare valid instants. Leave malformed input for the ordinary kernel validation.
+    const value = after.value;
+    if (
+      typeof value !== "string" ||
+      value.length > 127 ||
+      !isValidIsoDate(value.slice(0, 10)) ||
+      !/^.{10}T(?:(?:[01]\d|2[0-3]):[0-5]\d:(?:[0-5]\d(?:\.\d+)?|60(?:\.0+)?)|24:00:00(?:\.0+)?)(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/u.test(
+        value,
+      )
+    )
+      return false;
+    return datetimeMicroseconds(before.value) === datetimeMicroseconds(value);
+  }
   return isDeepStrictEqual(before, after);
 }
 
@@ -520,8 +535,8 @@ async function runRecordImport(
     const previewRows: ComparedImportRow[] = [...resolvedRows];
     if (options.preview) {
       const compare = options.compareChanges === true;
-      const projection = (indices: number[]) =>
-        compare ? [...new Set(indices.flatMap((i) => Object.keys(resolvedRows[i]!.values)))] : [];
+      const projection = (index: number) =>
+        compare ? Object.keys(resolvedRows[index]!.values) : [];
       function retainBaseline(index: number, row: ImportBaseline) {
         resolvedRows[index]!.ifVersion = row.version_id!;
         writes[index]!.expected_version_id = row.version_id!;
@@ -544,7 +559,7 @@ async function runRecordImport(
               value: matchFilterValue(field, writes[item.index]!.values?.[field.id]),
             },
           ],
-          select: ["$id", "$version", ...projection([item.index])],
+          select: ["$id", "$version", ...projection(item.index)],
           limit: 1,
         })) as ImportBaseline[];
         const row = versions.find((entry) => entry.record_id === item.id);
@@ -561,10 +576,7 @@ async function runRecordImport(
           select: [
             "$id",
             "$version",
-            ...new Set([
-              ...(field ? [field.id] : []),
-              ...projection(batch.map((item) => item.index)),
-            ]),
+            ...new Set([...(field ? [field.id] : []), ...projection(batch[0]!.index)]),
           ],
           limit: batch.length,
         })) as ImportBaseline[];
@@ -599,15 +611,19 @@ async function runRecordImport(
       // The kernel accepts at most 100 IDs per read. Only reads are paged.
       const readVersions = async (rows: typeof pending, field?: DataField) => {
         const pageSize = 100;
-        const rowsByDate = new Map<string, typeof pending>();
+        // A sparse row must not require permission to read another row's columns.
+        const batches = new Map<string, typeof pending>();
         for (const row of rows) {
-          const group = rowsByDate.get(row.date);
+          const key = compare
+            ? JSON.stringify([row.date, Object.keys(resolvedRows[row.index]!.values).sort()])
+            : row.date;
+          const group = batches.get(key);
           if (group) group.push(row);
-          else rowsByDate.set(row.date, [row]);
+          else batches.set(key, [row]);
         }
-        for (const [date, group] of rowsByDate)
+        for (const group of batches.values())
           for (let start = 0; start < group.length; start += pageSize)
-            await readVersionPage(date, group.slice(start, start + pageSize), field);
+            await readVersionPage(group[0]!.date, group.slice(start, start + pageSize), field);
       };
       await readVersions(pending.filter(({ index }) => preparedInput.rows[index]!.recordId));
       const matched = pending.filter(({ index }) => !preparedInput.rows[index]!.recordId);
