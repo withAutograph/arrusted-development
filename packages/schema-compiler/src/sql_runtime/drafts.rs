@@ -1635,6 +1635,15 @@ begin
       select value into model from jsonb_array_elements(schema_json->'models') where value->>'id'=item->>'model_id';
       proposed := kernel_apply_read_baseline(original.app_id,original.customer_id,item->>'model_id',
         key_id,(item->>'effective_start')::date,model->>'kind'='lookup');
+      if item->'before_first' = 'true'::jsonb then
+        -- A concurrent opening may have turned this date into an ordinary update.
+        if proposed->>'id' is not null then
+          item := item - 'before_first';
+        else
+          proposed := kernel_apply_read_baseline(original.app_id,original.customer_id,item->>'model_id',
+            key_id,null,model->>'kind'='lookup');
+        end if;
+      end if;
       if proposed->>'id' is null then
         perform kernel_draft_fail('stale_draft','The proposed record no longer has a version at this date');
       end if;

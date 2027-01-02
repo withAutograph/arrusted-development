@@ -1,7 +1,11 @@
 // @vitest-environment node
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { createDataClient, type DataContext } from "@autograph/generated-app-runtime/data";
+import {
+  createDataClient,
+  getDraftCorrectionConflicts,
+  type DataContext,
+} from "@autograph/generated-app-runtime/data";
 import { createPostgresDataContext } from "@autograph/generated-app-runtime/postgres";
 import { mapImportCsv } from "../import/csv";
 import { previewMappedImport } from "../import/server";
@@ -1106,19 +1110,37 @@ test("historical import backfills from an explicit ID and preserves later versio
   expect((await save()).changeSetId).toEqual(receipt.changeSetId);
   const diff = await data.drafts.diff(receipt.changeSetId);
   expect(diff.records).toHaveLength(3);
-  const competing = await applyRecordImport(
-    app.definition,
-    context,
-    { ...preview.input, requestId: randomUUID() },
-    { mode: "draft", schemaRevisionId: preview.schemaRevisionId },
-  );
-  await data.drafts.approve(receipt.changeSetId);
-  await expect(data.drafts.approve(competing.changeSetId)).rejects.toMatchObject({
-    envelope: { code: "stale_draft" },
+  // A competing changelog spans dates before and after the new opening.
+  const other = await previewMappedImport(app.definition, context, {
+    asOf: initial.asOf,
+    mapping,
+    mode: "draft",
+    rows: [
+      { ID: id, Date: "2021-01-01", Owner: "Alice", Score: "75" },
+      { ID: id, Date: "2023-06-01", Score: "105" },
+    ],
   });
+  if (!other.ok) throw new Error("unexpected mapping error");
+  const competing = await applyRecordImport(app.definition, context, other.preview.input, {
+    mode: "draft",
+  });
+  await data.drafts.approve(receipt.changeSetId);
+  const conflict = await data.drafts.approve(competing.changeSetId).catch((e: unknown) => e);
+  expect(conflict).toMatchObject({ envelope: { code: "stale_draft" } });
+  const replacement = await data.drafts.replace(competing.changeSetId, {
+    idempotencyKey: randomUUID(),
+    corrections: [],
+    resolutions: getDraftCorrectionConflicts(conflict).map((c) => ({
+      ...c,
+      choice: "keep" as const,
+    })),
+  });
+  await data.drafts.approve(replacement.id);
   for (const [asOf, score] of [
+    ["2021-02-01", "75"],
     ["2022-02-01", "90"],
     ["2023-02-01", "100"],
+    ["2023-07-01", "105"],
     ["2024-02-01", "90"],
     ["2025-02-01", "120"],
   ] as const) {

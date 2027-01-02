@@ -426,7 +426,7 @@ describe("arrusted/import/server previewMappedImport", () => {
     }
   });
 
-  it("rejects a match key shared by a ready row and a row with a missing relation", async () => {
+  it("rejects duplicate keys or IDs split across ready and held rows", async () => {
     const context = {
       authorize: async () => {},
       transaction: async (run: (db: unknown) => Promise<unknown>) =>
@@ -447,6 +447,50 @@ describe("arrusted/import/server previewMappedImport", () => {
         asOf: "2026-12-17",
       }),
     ).rejects.toThrow(/duplicate Email value in this file/);
+    const id = "aaaaaaaa-1111-4111-8111-111111111111";
+    const byId = {
+      mapping: {
+        model: "contact",
+        columns: { Company: "company" },
+        relationLookup: { company: "name" },
+        recordIdColumn: "ID",
+        effectiveStartColumn: "Date",
+      },
+      asOf: "2026-12-17",
+    };
+    for (const held of [
+      { Company: "Missing", Date: "2026-01-02" },
+      { Company: "East", Date: "invalid" },
+    ]) {
+      await expect(
+        previewMappedImport(testDefinition, context, {
+          ...byId,
+          rows: [
+            { ID: id, Company: "East", Date: "2026-01-01" },
+            { ID: id.toUpperCase(), ...held },
+          ],
+        }),
+      ).rejects.toThrow(/duplicate recordId/);
+    }
+    await expect(
+      previewMappedImport(testDefinition, context, {
+        ...byId,
+        mapping: { ...byId.mapping, history: true },
+        rows: [
+          { ID: id, Company: "East", Date: "2026-01-01" },
+          { ID: id.toUpperCase(), Company: "Missing", Date: "2026-01-01" },
+        ],
+      }),
+    ).rejects.toThrow(/duplicate date/);
+    await expect(
+      previewMappedImport(testDefinition, context, {
+        ...byId,
+        rows: [{ ID: id, Company: "Missing", Date: "2026-01-01" }],
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      transform: { issues: [{ code: "unresolved_relation" }] },
+    });
   });
 
   it("skips relation queries when all cells are UUIDs and validates bounds/types before querying", async () => {

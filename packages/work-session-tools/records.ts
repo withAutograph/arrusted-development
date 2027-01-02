@@ -120,6 +120,28 @@ function assertRecordImportByteLimit(payload: RecordImport) {
 
 const duplicateRecordHint = "Import multiple changes to one record in separate batches.";
 
+/** Check identity even when a held row has no usable values yet. */
+export function registerImportId(
+  seen: Set<string>,
+  id: string,
+  index: number,
+  historyDate?: string,
+) {
+  if (typeof id !== "string" || !uuidPattern.test(id))
+    throw new WorkSessionToolInputError(`Row ${index + 1}: invalid recordId.`);
+  const lower = id.toLowerCase();
+  const identity = historyDate ? lower + "/" + historyDate : lower;
+  if (seen.has(identity)) {
+    if (historyDate)
+      throw new ImportRowError(index + 1, "duplicate date for this record in the changelog.");
+    throw new WorkSessionToolInputError(
+      `Row ${index + 1}: duplicate recordId in this import. ${duplicateRecordHint}`,
+    );
+  }
+  seen.add(identity);
+  return lower;
+}
+
 /** Prepare ordinary kernel writes; neither this helper nor an MCP proposal grants write authority. */
 export function prepareRecordImport(definition: DataDefinition, input: RecordImport) {
   if (
@@ -190,21 +212,15 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         throw new ImportRowError(index + 1, "history needs a stable key and a date on every row.");
       if (row.beforeFirst !== undefined && (row.beforeFirst !== true || !row.ifVersion))
         throw new ImportRowError(index + 1, "preview the earlier version again.");
-      let resolvedRecordId: string | undefined;
-      if (row.recordId !== undefined) {
-        if (typeof row.recordId !== "string" || !uuidPattern.test(row.recordId))
-          throw new WorkSessionToolInputError(`Row ${index + 1}: invalid recordId.`);
-        const lower = row.recordId.toLowerCase();
-        const identity = input.history ? lower + "/" + effectiveStart : lower;
-        if (seenRecordIds.has(identity) && input.history)
-          throw new ImportRowError(index + 1, "duplicate date for this record in the changelog.");
-        if (seenRecordIds.has(identity))
-          throw new WorkSessionToolInputError(
-            `Row ${index + 1}: duplicate recordId in this import. ${duplicateRecordHint}`,
-          );
-        seenRecordIds.add(identity);
-        resolvedRecordId = lower;
-      }
+      const resolvedRecordId =
+        row.recordId === undefined
+          ? undefined
+          : registerImportId(
+              seenRecordIds,
+              row.recordId,
+              index,
+              input.history ? effectiveStart : undefined,
+            );
       if (
         row.ifVersion !== undefined &&
         (!resolvedRecordId || typeof row.ifVersion !== "string" || !uuidPattern.test(row.ifVersion))

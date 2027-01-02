@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DataContext, DataDefinition, DataModel } from "@autograph/generated-app-runtime/data";
 import {
   previewComparedImport,
+  registerImportId,
   applyRecordImport,
   prepareRecordImport,
   type RecordImport,
@@ -273,7 +274,18 @@ export async function previewMappedImport(
   if (transform.issues.length > 0) {
     // A ready subset could hide a duplicate split across it and the held rows.
     // Check the full file with the same key encoding as Save, before offering a subset.
-    if (
+    if (input.mapping.recordIdColumn) {
+      const seen = new Set<string>();
+      for (const [index, row] of transform.rows.entries()) {
+        if (row.recordId && (!recordImport.history || row.effectiveStart))
+          registerImportId(
+            seen,
+            row.recordId,
+            index,
+            recordImport.history ? row.effectiveStart : undefined,
+          );
+      }
+    } else if (
       recordImport.matchBy &&
       // An invalid date prevents relation matching and already blocks a ready subset.
       !transform.issues.some(
